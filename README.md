@@ -324,23 +324,28 @@ per-sensor demo/health metadata alongside the existing reading fields.
 
 ### Device name and pairing
 
-With the default collection, the ESP32 publishes to `devices/{firebaseUid}`.
-The UID comes from the board’s Firebase Auth account. The **Device Name**
-field in **System Settings → Cloud Provisioning** changes the displayed name
-without changing the document path. Newly provisioned boards derive their
-Firebase email from their permanent hardware ID and save a generated password
-on the board.
+Enroll the board in the matching HyGrow backend and flash it with its stable
+Device ID, HTTPS backend URL, and unique bootstrap key. For the complete
+procedure, see the [backend enrollment guide](https://github.com/Keys-3/HyGrow_Software/blob/main/BackEnd/README.md#device-pairing-and-crop-history).
 
-Open **Pair Device** from the Web Doctor sidebar or **Pair** from the mobile
-navigation. A signed-in Web Doctor admin can show the device’s permanent QR
-and block or unblock linked HyGrow accounts. Farmers scan the QR in HyGrow
-while signed in. Each account can link multiple devices. Each device can link
-multiple accounts.
+On first boot, an unowned board advertises as `HyGrow-XXXX` over Bluetooth.
+In the Android or iOS app, open **Settings → Devices** to pair, enter its
+Web Doctor password, and supply the 2.4 GHz Wi-Fi details. First pairing
+requires internet so the backend can assign its sole owner and issue a
+Firebase credential for the board's permanent UID. Rename the board from
+the app without changing its Device ID or Firebase UID.
+
+The paired board sends signed readings to the Express API. The API checks
+the board's identity and ownership, writes the latest reading to Firestore
+at `devices/{deviceId}`, and stores measured history for an active crop.
+The app subscribes to the latest reading in Firestore and requests crop
+history through Express. Legacy, unenrolled builds can upload directly to
+Firestore under their Firebase UID.
 
 ### Telemetry layout
 
 ```text
-devices/{firebaseUid}
+devices/{deviceId} (paired) or devices/{firebaseUid} (legacy)
   name              Device Name
   status            Connection status
   lastUpdated       Firestore server time of the latest upload
