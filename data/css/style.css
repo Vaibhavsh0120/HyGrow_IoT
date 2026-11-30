@@ -235,6 +235,17 @@ body {
     box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.16), 0 1px 3px 0 rgba(0, 0, 0, 0.08);
 }
 
+#settings-cloud-card {
+    box-shadow: none;
+}
+
+@media (max-width: 639px) {
+    #settings-cloud-card #btn-check-cloud {
+        border-end-start-radius: 7px;
+        border-end-end-radius: 7px;
+    }
+}
+
 /* The sidebar is its own fixed panel, visually distinguished from cards
    by a slightly different shade and only a right-side border (it's not
    a "card" sitting on the page, it's the page's edge). */
@@ -1599,7 +1610,7 @@ canvas {
    and danger-zone message (role="alert" throughout index.html), and the
    pinout Enabled/Disabled state all depend on being able to tell "good" from
    "bad" at a glance. Making those monochrome too would mean a passing
-   Firebase test and a failed one render identically, which is a worse
+   cloud upload and a failed one render identically, which is a worse
    outcome than "not fully monochrome" — so they're kept as the one
    intentional splash of meaningful color in an otherwise grayscale UI.
    ============================================================================ */
@@ -1847,7 +1858,7 @@ body {
    (red/green) to double as an at-a-glance status indicator; that meaning is
    INTENTIONALLY dropped here per Part 6 — every hg-toggle now looks and
    behaves the same everywhere (Settings pinout cards, per-sensor "Enable
-   Power", Demo Mode, Firebase Upload, Dashboard Theme), track color no
+   Power", Demo Mode, cloud uploads, Dashboard Theme), track color no
    longer varies with checked state at all, only the thumb travels and its
    inner ring fades. If a future feature genuinely needs an at-a-glance
    red/red-green status signal again, that belongs on a separate status
@@ -2029,10 +2040,9 @@ body {
 }
 
 /* ============================================================================
-   hg-secret-field — a password/API-key input with a trailing show/hide
+   hg-secret-field — a password input with a trailing show/hide
    (eye icon) button. ONE consistent pattern for every credential field in
-   the app: admin password (current/new/confirm), Firebase Web API Key,
-   Firebase account password. Structure:
+   the app: Wi-Fi and admin passwords. Structure:
      <div class="hg-secret-field">
        <input type="password" .../>
        <button type="button" class="hg-secret-toggle" data-reveal-target="...">
@@ -2114,8 +2124,7 @@ body {
 
 /* Respect the OS/browser-level "reduce motion" preference. Without this,
    every "Live" status dot on the main dashboard (.animate-pulse — TDS, pH,
-   Air Temp, Humidity, Water Temp, Light, Water Level, VPD, and the
-   Firebase link indicator, 9 elements total) and the auth-overlay loading
+   Air Temp, Humidity, Water Temp, Light, Water Level, and VPD) and the auth-overlay loading
    spinner (.animate-spin) run their infinite animations unconditionally,
    with no way to turn them off short of a browser/OS-level "disable all
    animations" setting that also affects every other site. Real issue for

@@ -81,7 +81,6 @@ TEST = r"""
 #include <ESPAsyncWebServer.h>
 #include <esp_netif.h>
 #include <iostream>
-String firebaseLastUpdated() { return ""; }
 bool enrolled = false;
 bool pairingEnabled() { return enrolled; }
 #include <cstdlib>
@@ -171,7 +170,6 @@ def main():
         (work/"ESPAsyncWebServer.h").write_text(HTTP)
         (work/"esp_netif.h").write_text(NETIF)
         (work/"WiFi.h").write_text("#pragma once\n")
-        (core/"task_network_internal.h").write_text("String firebaseLastUpdated();\n")
         (core/"device_pairing.h").write_text("bool pairingEnabled();\n")
         (work/"esp_timer.h").write_text("#pragma once\n#include <cstdint>\nint64_t esp_timer_get_time();\n")
         (work/"esp_system.h").write_text("#pragma once\n#include <cstdint>\nuint32_t esp_random();\n")

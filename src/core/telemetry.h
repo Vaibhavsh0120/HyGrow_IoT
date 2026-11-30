@@ -31,9 +31,7 @@ uint64_t telemetryUptimeMs();
 uint8_t telemetrySensorStatus(const TelemetrySnapshot &snapshot, SensorID id);
 void writeTelemetryJson(JsonObject out, const TelemetrySnapshot &snapshot, uint64_t nowMs);
 bool writeStatusTelemetry(JsonObject out, const TelemetrySnapshot &snapshot,
-                          uint64_t nowMs, const String &lastUpdated);
+                          uint64_t nowMs);
 void writeDashboardTelemetry(JsonObject out, const TelemetrySnapshot &snapshot, uint64_t nowMs);
-bool writeTelemetryFirestore(JsonObject write, const TelemetrySnapshot &snapshot,
-                             uint64_t nowMs, const char *documentPath);
 
 #endif

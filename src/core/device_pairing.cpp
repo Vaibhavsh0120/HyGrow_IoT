@@ -18,16 +18,6 @@
 #include <esp_wifi.h>
 #include <sys/time.h>
 
-#ifndef HYGROW_SETUP_DEVICE_ID
-#define HYGROW_SETUP_DEVICE_ID ""
-#endif
-#ifndef HYGROW_SETUP_BOOTSTRAP_KEY_HEX
-#define HYGROW_SETUP_BOOTSTRAP_KEY_HEX ""
-#endif
-#ifndef HYGROW_SETUP_API_URL
-#define HYGROW_SETUP_API_URL ""
-#endif
-
 namespace {
 constexpr char serviceUuid[] = "3cee0001-4819-4b53-83bd-3ba4284b1fb5";
 constexpr char infoUuid[] = "3cee0002-4819-4b53-83bd-3ba4284b1fb5";
@@ -80,7 +70,7 @@ bool s_clockStarted = false;
 std::atomic_bool s_openRequested {false};
 std::atomic_bool s_resetRequested {false};
 std::atomic_bool s_connected {false};
-std::atomic_bool s_cloudOk {false};
+std::atomic<const char *> s_cloudError {"Waiting for a successful cloud upload."};
 std::atomic<uint32_t> s_lastCloudOk {0};
 BLEAdvertising *s_advertising;
 BLECharacteristic *s_info;
@@ -647,8 +637,22 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
 }
 
 bool pairingEnabled() { return s_enabled; }
+bool pairingHasOwner()
+{
+    if (!s_enabled || !s_lock || !s_storageReady) return false;
+    Lock lock;
+    return s_current.ownershipEpoch > 0;
+}
 const char *pairingDeviceId() { return s_enabled ? HYGROW_SETUP_DEVICE_ID : currentConfig.device_id; }
-bool pairingCloudReady() { return s_cloudOk; }
+const char *pairingCloudLastError()
+{
+    if (!s_enabled) return "This board is local-only.";
+    if (!s_lock || !s_storageReady) return "Cloud setup storage is unavailable.";
+    if (!currentConfig.cloud_enabled) return "Cloud uploads are disabled.";
+    if (WiFi.status() != WL_CONNECTED) return "Waiting for Wi-Fi.";
+    const char *error = s_cloudError;
+    return error ? error : "";
+}
 uint32_t pairingCloudLastOk() { return s_lastCloudOk; }
 
 void pairingInit(AsyncWebServer &server)
@@ -683,6 +687,7 @@ void pairingInit(AsyncWebServer &server)
         return;
     }
     load("owner", s_current);
+    if (!s_current.ownershipEpoch) s_cloudError = "Pair this board in the HyGrow app to start uploading.";
     if (!auth_is_configured()) auth_set_password(resetAdminPassword);
     char name[15];
     snprintf(name, sizeof(name), "HyGrow-%04X", unsigned(ESP.getEfuseMac() & 0xffff));
@@ -736,7 +741,7 @@ bool pairingClearOwnership()
         s_current = cleared;
         if (s_storageReady) s_storage.remove("pending");
     }
-    s_cloudOk = false;
+    s_cloudError = "Pair this board in the HyGrow app to start uploading.";
     s_lastCloudOk = 0;
     state_clear_wifi();
     WiFi.disconnect(false, true);
@@ -869,14 +874,13 @@ void pairingNetworkLoop()
         if (now - s_connectStarted >= claimTimeoutMs || (wall && s_expiresAt && wall > s_expiresAt + claimTimeoutMs))
             failClaim("claim_expired");
         else if (wall && static_cast<int32_t>(now - s_retryAt) >= 0)
-            firebaseRequestSetupWork();
+            requestCloudWork();
     }
 }
 
-bool pairingCloudWork()
+void pairingCloudWork()
 {
-    if (!s_enabled) return false;
-    if (!s_lock || !s_storageReady || s_resetRequested) return true;
+    if (!s_enabled || !s_lock || !s_storageReady || s_resetRequested) return;
     Credentials record;
     bool pair = false;
     bool canUpload = false;
@@ -897,17 +901,28 @@ bool pairingCloudWork()
     }
     if (!pair)
     {
-        if (record.ownershipEpoch && currentConfig.firebase_enabled)
+        if (record.ownershipEpoch && currentConfig.cloud_enabled)
         {
             selectTelemetryOutbox(record.ownershipEpoch);
-            const bool online = canUpload && WiFi.status() == WL_CONNECTED;
             SavedTelemetry reading{};
             const bool hasReading = currentReading(reading);
-            const int code = online && hasReading && reading.capturedAt ? sendTelemetry(record, reading) : 0;
-            const bool sent = code >= 200 && code < 300;
-            s_cloudOk = sent;
-            if (!sent && hasReading && sampleHasMeasuredSensor(reading.snapshot)) bufferTelemetry(reading);
-            if (sent)
+            const char *error = nullptr;
+            if (!canUpload) error = "Device setup is in progress.";
+            else if (WiFi.status() != WL_CONNECTED) error = "Waiting for Wi-Fi.";
+            else if (!hasReading) error = "Waiting for a fresh sensor sample.";
+            else if (!reading.capturedAt) error = "Waiting for clock synchronization.";
+            else
+            {
+                const int code = sendTelemetry(record, reading);
+                if (code == 401 || code == 403) error = "HyGrow rejected this device's cloud identity.";
+                else if (code <= 0) error = "Could not connect to HyGrow cloud.";
+                else if (code < 200 || code >= 300) error = "HyGrow cloud could not accept the reading.";
+            }
+            if (error)
+            {
+                if (hasReading && sampleHasMeasuredSensor(reading.snapshot)) bufferTelemetry(reading);
+            }
+            else
             {
                 s_lastCloudOk = millis();
                 if (peekTelemetryOutbox(reading, s_clockAnchor))
@@ -917,12 +932,13 @@ bool pairingCloudWork()
                         removeTelemetryOutboxEntry();
                 }
             }
+            s_cloudError = error;
         }
         else if (!record.ownershipEpoch)
         {
             selectTelemetryOutbox(0);
         }
-        return true;
+        return;
     }
 
     Credentials completed;
@@ -931,7 +947,7 @@ bool pairingCloudWork()
     bool saved = false;
     {
         Lock lock;
-        if (strcmp(s_candidate.claimId, record.claimId) != 0 || s_resetRequested) return true;
+        if (strcmp(s_candidate.claimId, record.claimId) != 0 || s_resetRequested) return;
         if (completeOk && persist("owner", completed))
         {
             saved = true;
@@ -941,6 +957,7 @@ bool pairingCloudWork()
             s_storage.remove("pending");
             strlcpy(currentConfig.wifi_ssid, completed.ssid, sizeof(currentConfig.wifi_ssid));
             s_windowUntil = 0;
+            s_cloudError = "Waiting for a successful cloud upload.";
         }
         else
         {
@@ -954,5 +971,4 @@ bool pairingCloudWork()
         webLog(0, LOG_INFO, "Bluetooth setup completed.");
     }
     else if (rejected) failClaim("invalid_claim");
-    return true;
 }

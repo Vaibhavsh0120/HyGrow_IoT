@@ -672,9 +672,9 @@
             <!-- Settings redesign (chunk 4b). Replaces the old "two tall flex
                  columns" layout, which paired cards by nothing more than
                  which side had more room left — Network Settings ended up
-                 opposite Cloud Provisioning purely because Cloud Provisioning
+                 opposite Cloud telemetry purely because Cloud telemetry
                  was the tallest card and had to go somewhere alone. That got
-                 worse once Feature Flags, Cloud Provisioning, and Pinout could
+                 worse once Feature Flags, Cloud telemetry, and Pinout could
                  each grow an extra Discard button (Part 5.9/chunk 3b): three
                  cards whose height now varies at runtime, still paired by
                  leftover space instead of by what they're actually for.
@@ -684,7 +684,7 @@
                  section is its own grid row, so a section only ever pairs
                  cards of similar, stable height (Access: two credential
                  forms; Behavior: two toggle-and-select cards). Any card whose
-                 height can vary a lot at runtime (Cloud Provisioning, Sensor
+                 height can vary a lot at runtime (Cloud telemetry, Sensor
                  Implementation Config, Timing, Memory & Power) gets a full-
                  width row of its own — same pattern the full-width cards
                  already used below, just applied consistently now instead of
@@ -779,7 +779,7 @@
                      (currently just Demo Mode) changes device sensor
                      behavior. Grouped together as "things you toggle to
                      change how this dashboard/device acts day to day",
-                     distinct from Access (credentials) and Cloud (Firebase).
+                     distinct from Access (credentials) and Cloud telemetry.
                      Display and Feature Flags are stretched to match height
                      (grid's default row-stretch behavior — no items-start
                      override here, unlike Access above) so Display's shorter
@@ -804,25 +804,6 @@
                         </div>
                     </div>
 
-                    <!-- Feature Flags card. This project keeps exactly two
-                         placement rules for every whole-system on/off
-                         switch: anything about how SENSORS behave lives
-                         here; anything about FIREBASE lives in the Cloud
-                         Provisioning card instead (see Firebase Upload
-                         there, next to Test Connection). Demo Mode is a
-                         sensor concern (it swaps real hardware reads for
-                         simulated ones), so it's the only switch left here.
-
-                         Staged like every other Settings card (Part 5.9):
-                         the toggle only updates local buffered state on
-                         change — see handleFeatureToggleChange() in app.js
-                         — nothing is sent to the device until Save is
-                         clicked, and Discard reverts the toggle to the
-                         last-confirmed device value without sending
-                         anything. This closes the gap where a toggle that
-                         applies live can show "Not saved" after a
-                         disconnect even though the device already applied
-                         it moments before the ack was lost. -->
                     <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6" id="settings-feature-flags-card">
                         <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Feature Flags</h3>
                         <p class="text-on-surface-variant text-body-md mb-2">Toggle whole-system behaviors. Demo Mode requires a reboot to apply; changes here aren't sent to the device until you hit Save.</p>
@@ -845,112 +826,29 @@
                     </div>
                 </div>
 
-                <!-- CLOUD: everything about talking to Firebase, on its own
-                     full-width row. This card is both the tallest in
-                     Settings and the one whose height varies most at
-                     runtime (toggle, 5 credential fields, error banner,
-                     Test Connection, an optional Discard button, and a
-                     live status line) — no other card is a good height
-                     match for it, so instead of pairing it with something
-                     and hoping the mismatch reads OK, it gets the same
-                     full-width treatment as Sensor Implementation Config,
-                     Timing, and Memory & Power below. This also removes the
-                     old layout's original reason for existing (Cloud
-                     Provisioning being the one card too tall to pair),
-                     rather than just moving the problem around. -->
                 <div class="flex flex-col gap-4">
                     <h3 class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest">Cloud</h3>
-                    <div id="settings-cloud-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                        <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Cloud Provisioning</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Configure connection to Cloud Firestore.</p>
-
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-device-name">Device Name</label>
-                            <input id="cfg-device-name" maxlength="31" spellcheck="false" autocomplete="off"
-                                class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary outline-none"
-                                type="text" required aria-describedby="cfg-device-help"/>
-                            <p id="cfg-device-help" class="text-on-surface-variant font-label-sm">Choose the name farmers see in HyGrow.</p>
-                            <button type="button" id="btn-save-device-name" class="bg-white/10 text-white font-label-md py-3 rounded-xl">Save Device Name</button>
-                            <button type="button" id="btn-open-pairing" class="bg-white/10 text-white font-label-md py-3 rounded-xl">Pair device</button>
-                        </div>
-
-                        <!-- Firebase Upload lives here — everything about
-                             whether/how this device talks to Firebase is in
-                             this one card: the toggle, the credentials, and
-                             Test Connection, together.
-
-                             Staged (Part 5.9): the toggle only updates local
-                             buffered state on change — nothing is sent until
-                             Save Credentials is clicked, which now sends
-                             save_features alongside save_firebase whenever
-                             the toggle is dirty (see the click handler in
-                             app.js). Discard reverts just the toggle back to
-                             the last-confirmed device value. -->
-                        <div class="flex items-center justify-between gap-4">
-                            <span class="flex flex-col gap-0.5">
-                                <span class="font-label-md text-label-md text-white">Firebase Upload</span>
-                                <span class="font-label-sm text-label-sm text-on-surface-variant">Push sensor readings to Firestore on the interval configured below. Auto-disables after 5 consecutive failed uploads. Saved with the credentials below.</span>
-                            </span>
-                            <label class="hg-toggle">
-                                <input class="sr-only peer" id="cfg-fb-enabled" aria-label="Upload sensor data to Firebase" type="checkbox"/>
-                                <span class="hg-toggle-track"></span>
-                            </label>
-                        </div>
-
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-fb-proj">Project ID</label>
-                            <input id="cfg-fb-proj" maxlength="63" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="e.g. my-iot-project" type="text"/>
-                        </div>
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-fb-api">Web API Key</label>
-                            <div class="hg-secret-field">
-                                <input id="cfg-fb-api" maxlength="127" autocomplete="off" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="AIzaSy..." type="password"/>
-                                <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-fb-api" aria-label="Show Web API Key">
-                                    <span class="material-symbols-outlined" data-icon="visibility"></span>
-                                </button>
+                    <div id="settings-cloud-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-4">
+                        <h3 class="font-headline-md text-headline-md text-white">Cloud telemetry</h3>
+                        <p id="settings-cloud-local" class="text-on-surface-variant text-body-md">Readings are available locally in Web Doctor.</p>
+                        <div id="settings-cloud-paired" class="hidden flex flex-col gap-4">
+                            <div class="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant" id="cloud-status" role="status">
+                                <span class="w-2 h-2 rounded-full bg-white/30 shrink-0" id="cloud-status-dot" aria-hidden="true"></span>
+                                <span id="cloud-status-text">Waiting for upload status</span>
                             </div>
-                        </div>
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-fb-email">Email</label>
-                            <input id="cfg-fb-email" maxlength="63" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Created automatically when blank" type="email"/>
-                        </div>
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-fb-pass">Password</label>
-                            <div class="hg-secret-field">
-                                <input id="cfg-fb-pass" maxlength="63" autocomplete="off" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Leave blank to keep current password" type="password"/>
-                                <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-fb-pass" data-saved-password="firebase" aria-label="Show Firebase Password">
-                                    <span class="material-symbols-outlined" data-icon="visibility"></span>
-                                </button>
+                            <div class="flex items-center justify-between gap-4">
+                                <label class="font-label-md text-label-md text-white" for="cfg-cloud-enabled">Upload sensor readings</label>
+                                <label class="hg-toggle">
+                                    <input class="sr-only peer" id="cfg-cloud-enabled" type="checkbox"/>
+                                    <span class="hg-toggle-track"></span>
+                                </label>
                             </div>
-                        </div>
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-fb-col">Firestore Collection</label>
-                            <input id="cfg-fb-col" maxlength="31" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="sensor_readings" type="text"/>
-                        </div>
-                        <!-- Client-side form validation: a Project ID, if
-                             given, must look like a real Firebase project ID
-                             (lowercase letters/digits/hyphens, 6-30 chars).
-                             Server-side check lives in save_firebase
-                             (command_handlers.cpp) — this is a UX nicety. -->
-                        <p id="cfg-fb-error" role="alert" class="hidden font-label-sm text-label-sm text-error"></p>
-                        <div class="flex flex-col sm:flex-row gap-3">
-                            <button id="btn-save-firebase" class="flex-1 bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all">Save Credentials</button>
-                            <!-- Real connectivity check (test_firebase command)
-                                 against whatever is currently SAVED — signs in
-                                 via Identity Toolkit and does a live Firestore
-                                 read. Only meaningful after Save Credentials
-                                 has run at least once. -->
-                            <button id="btn-test-firebase" class="flex-1 bg-white/5 border border-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/10 transition-all">Test Connection</button>
-                        </div>
-                        <button id="btn-discard-fb-enabled" class="hidden w-full bg-transparent border border-white/10 text-on-surface-variant font-label-md py-3 rounded-xl hover:text-white hover:border-white/30 transition-all">Discard Firebase Upload Change</button>
-                        <!-- The device already tracks real Firebase/Firestore
-                             upload health (firebase_ready, firebase_last_ok_ms,
-                             firebase_last_error) and sends it in every vitals
-                             frame; updateVitals() in app.js fills this in and
-                             colors it based on health. -->
-                        <div class="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant" id="dash-fb-status" aria-live="polite">
-                            <span class="w-2 h-2 rounded-full bg-white/30 shrink-0" id="dash-fb-status-dot"></span>
-                            <span id="dash-fb-status-text">Upload status unknown</span>
+                            <div class="flex flex-col sm:flex-row gap-3">
+                                <button type="button" id="btn-save-cloud" class="flex-1 bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Save upload setting</button>
+                                <button type="button" id="btn-discard-cloud" class="hidden flex-1 bg-transparent border border-white/10 text-on-surface-variant font-label-md py-3 rounded-xl hover:text-white hover:border-white/30 transition-all">Discard changes</button>
+                                <button type="button" id="btn-check-cloud" class="flex-1 bg-white/5 border border-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/10 transition-all">Check cloud status</button>
+                            </div>
+                            <p id="cloud-action-status" class="hidden font-label-sm text-on-surface-variant" role="status"></p>
                         </div>
                     </div>
                 </div>
@@ -1131,9 +1029,9 @@
                             <label class="font-label-sm text-on-surface-variant" for="cfg-int-vit">Vitals Push</label>
                             <input id="cfg-int-vit" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="1000"/>
                         </div>
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-fb">Firestore Push</label>
-                            <input id="cfg-int-fb" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="10000"/>
+                        <div id="settings-cloud-timing" class="hidden flex flex-col gap-2">
+                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-cloud">Cloud upload interval (ms)</label>
+                            <input id="cfg-int-cloud" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="10000"/>
                         </div>
                     </div>
                     <button id="btn-save-intervals" class="w-full bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all mt-2">Save Timing</button>
@@ -1159,25 +1057,6 @@
                     </div>
                 </div>
                 </div>
-            </div>
-        </section>
-
-        <section class="page-section flex-col gap-8 hidden" id="page-10">
-            <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-4">
-                <button type="button" id="pair-back" class="text-left text-primary font-label-md">Back to Settings</button>
-                <h2 class="font-headline-lg text-headline-lg text-white">Pair device</h2>
-                <p class="text-on-surface-variant" id="pair-instructions">Scan this code in HyGrow to link the device to your account.</p>
-                <button type="button" id="pair-generate" class="bg-white/10 text-white font-label-md py-3 rounded-xl">Show pairing QR</button>
-                <canvas id="pair-qr" role="img" aria-label="Device pairing QR code" style="width:min(100%,256px);height:auto" hidden></canvas>
-                <code id="pair-code" class="text-white" style="overflow-wrap:anywhere" hidden></code>
-                <p id="pair-status" role="status" class="text-on-surface-variant"></p>
-            </div>
-            <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-4">
-                <h3 class="font-headline-md text-white">Linked accounts</h3>
-                <button type="button" id="pair-refresh" class="bg-white/10 text-white font-label-md py-3 rounded-xl">Refresh linked accounts</button>
-                <ul id="pair-owners" class="flex flex-col gap-3 text-white"></ul>
-                <button type="button" id="pair-more" class="bg-white/10 text-white font-label-md py-3 rounded-xl" hidden>Load more accounts</button>
-                <p id="pair-owners-status" role="status" class="text-on-surface-variant"></p>
             </div>
         </section>
 
@@ -1212,7 +1091,6 @@
     <script src="js/charts.js?v=3.2.0"></script>
     <script src="js/terminal.js?v=3.2.0"></script>
     <script src="js/telemetry-view.js?v=3.2.0"></script>
-    <script src="js/qrcode.js"></script>
     <script src="js/app.js?v=3.2.0"></script>
 
 </body>

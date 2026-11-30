@@ -5,13 +5,14 @@
 class AsyncWebServer;
 
 bool pairingEnabled();
+bool pairingHasOwner();
 void pairingInit(AsyncWebServer &server);
 void pairingNetworkLoop();
-bool pairingCloudWork();
+void pairingCloudWork();
 void pairingRequestWindow();
 void pairingRequestReset();
 bool pairingClearOwnership();
-bool pairingCloudReady();
+const char *pairingCloudLastError();
 uint32_t pairingCloudLastOk();
 const char *pairingNetworkStatus();
 const char *pairingDeviceId();

@@ -1,4 +1,4 @@
-"""Host checks for the real snapshot, JSON, Firestore and discovery code.
+"""Host checks for the real snapshot, local JSON and discovery code.
 
 Only ESP32/Arduino hardware primitives are replaced. Requires g++ and the
 ArduinoJson headers installed by the firmware's PlatformIO build.
@@ -33,7 +33,6 @@ inline ESPClass ESP;
 TEST = r"""
 #include "src/core/telemetry.h"
 #include "src/core/local_protocol.h"
-#include "src/core/firebase_retry.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -90,24 +89,10 @@ int main() {
     writeTelemetryJson(rawStatus.to<JsonObject>(), rawPh, 1500);
     require(rawStatus["ph_voltage_mv"] == 1500, "Calibration needs raw millivolts independent of clipped pH");
 
-    JsonDocument dashboard, commit;
+    JsonDocument dashboard;
     writeDashboardTelemetry(dashboard.to<JsonObject>(), snap, 1500);
-    require(writeTelemetryFirestore(commit.to<JsonObject>(), snap, 1500, "projects/test/databases/(default)/documents/devices/grow-01"), "Firestore payload failed to build");
     require(dashboard["tds"] == status["tds_ppm"] && dashboard["hum"] == status["humidity"], "Dashboard aliases must equal canonical values");
     require(dashboard["s_ok"][S_TDS] == 1 && dashboard["type"] == "data", "Existing dashboard protocol must continue working");
-    auto fields = commit["update"]["fields"];
-    const auto sample = fields["sample"]["mapValue"]["fields"];
-    const auto sensors = fields["sensors"]["mapValue"]["fields"];
-    require(fields.size() == 4 && fields["humidity"].isNull() && fields["telemetry"].isNull() &&
-            fields["schemaVersion"].isNull(), "Cloud must only write the compact device, sample, sensors and status fields");
-    require(sensors.size() == 6 && sensors["air"].isNull(), "Each physical sensor should have one group");
-    const auto dht = sensors["dht"]["mapValue"]["fields"];
-    require(dht["humidityPercent"]["doubleValue"] == status["humidity"], "DHT humidity diverged from LAN");
-    require(sample["sequence"]["integerValue"] == "1" && sample["ageMs"]["integerValue"] == "500", "Sample timing incorrect");
-    require(sensors["ph"]["mapValue"]["fields"]["simulated"]["booleanValue"] == true, "Firestore lost sensor provenance");
-    require(commit["updateTransforms"][0]["fieldPath"] == "lastUpdated" &&
-            commit["updateTransforms"][0]["setToServerValue"] == "REQUEST_TIME", "Keep server timestamp for remote stale detection");
-    require(fields["lastUpdated"].isNull(), "Device clock must never masquerade as server time");
 
     snap.enabled[S_TDS] = false;
     strcpy(snap.sensors.last_err[S_DHT], "read failed");
@@ -115,29 +100,10 @@ int main() {
     snap.sensors.lux = INFINITY;
     writeTelemetryJson(status.to<JsonObject>(), snap, 1600);
     writeDashboardTelemetry(dashboard.to<JsonObject>(), snap, 1600);
-    writeTelemetryFirestore(commit.to<JsonObject>(), snap, 1600, "test-path");
     require(status["tds_ppm"].isNull() && dashboard["tds"].isNull(), "Disabled sensor leaked stale value");
     require(status["temp_c"].isNull() && status["humidity"].isNull() && status["vpd_kpa"].isNull(), "DHT failure must also invalidate derived VPD");
     require(status["water_temp_c"].isNull() && status["lux"].isNull(), "Waiting or nonfinite values must be null");
-    const auto groupedTds = commit["update"]["fields"]["sensors"]["mapValue"]["fields"]["tds"]["mapValue"]["fields"];
-    const auto groupedPpm = groupedTds["ppm"]["nullValue"];
-    require(!groupedPpm.isUnbound() && groupedPpm.isNull() &&
-            groupedTds["state"]["stringValue"] == "disabled", "Grouped cloud sample retained an invalid TDS value");
     require(dashboard["s_ok"][S_TDS] == 0 && dashboard["s_ok"][S_DHT] == 2 && dashboard["s_ok"][S_WTEMP] == 3, "Sensor health codes changed");
-    const JsonArrayConst mask = commit["updateMask"]["fieldPaths"].as<JsonArrayConst>();
-    for (auto pair : status.as<JsonObjectConst>()) {
-        bool masked = false;
-        for (auto path : mask)
-            if (strcmp(path.as<const char*>(), pair.key().c_str()) == 0) masked = true;
-        require(masked, "Old flat fields must be cleared by the Firestore mask");
-    }
-    bool clearLegacyGroup = false;
-    for (auto path : mask) {
-        const char *name = path;
-        require(strcmp(name, "owner_uid") != 0, "Telemetry must preserve provisioned ownership");
-        clearLegacyGroup |= strcmp(name, "telemetry") == 0;
-    }
-    require(clearLegacyGroup, "Firestore must remove the old duplicated telemetry map");
     const auto output = json(status.as<JsonVariantConst>());
     require(output.find("password") == String::npos && output.find("fb_api") == String::npos, "Read-only telemetry leaked configuration secrets");
 
@@ -167,10 +133,6 @@ int main() {
     require(limit.allow(0) && !limit.allow(50) && limit.allow(200), "Discovery rate limit incorrect");
     DiscoveryRateLimiter wrap;
     require(wrap.allow(0xfffffff0) && wrap.allow(200), "Rate limiter broken at millis wrap");
-    for (int code : {-1, -11, 408, 429, 500, 503})
-        require(!firebaseFailureIsPermanent(code), "Transient WAN failure must keep Firebase enabled");
-    for (int code : {400, 401, 403, 404})
-        require(firebaseFailureIsPermanent(code), "Permanent configuration error must be counted");
 
     // Stress cross-core publication with correlated fields.
     std::atomic<bool> done{false};
@@ -193,7 +155,7 @@ int main() {
     telemetryPublish(demo);
     renamed = telemetryRead();
     require(strcmp(renamed.deviceId, "grow-new") == 0 && renamed.sampleSequence > 0, "Fresh samples must use the new Device ID");
-    std::cout << "Snapshot consistency, freshness, local/dashboard/cloud parity, nulls, discovery validation, rate limits and outage retry checks passed.\n";
+    std::cout << "Snapshot consistency, freshness, local/dashboard parity, nulls, discovery validation and rate limits passed.\n";
 }
 """
 
@@ -203,7 +165,7 @@ def main():
         raise SystemExit("Install a host g++ compiler to run telemetry checks.")
     root = Path(__file__).resolve().parent.parent
     sources = ["telemetry.cpp", "telemetry_json.cpp", "local_protocol.cpp"]
-    headers = ["state.h", "telemetry.h", "local_protocol.h", "firebase_retry.h"]
+    headers = ["state.h", "telemetry.h", "local_protocol.h"]
     missing = [name for name in sources + headers if not (root / "src/core" / name).exists()]
     if missing:
         raise SystemExit("Missing local telemetry implementation: " + ", ".join(missing))

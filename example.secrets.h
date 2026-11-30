@@ -11,49 +11,27 @@
 // if it's missing, or if any FALLBACK_* macro below isn't defined in it —
 // there is no fallback-of-the-fallback baked into the firmware itself.
 //
-// Every value below is used ONLY on first boot (blank NVS) or after a
-// Factory Reset — once you save credentials via the Web UI, they live in
-// NVS from then on and these compiled-in values are ignored. But the
-// firmware still needs *something* to boot with before that first save
-// happens, which is exactly what this file provides — same role LittleFS's
-// filesystem image plays for the web UI's static assets: a required input,
-// not an optional nicety.
+// This file contains board enrollment and first-boot defaults. Wi-Fi
+// credentials are entered during Bluetooth setup and are stored on the board.
 // ============================================================================
-
-// --- Wi-Fi Fallback Credentials ---
-#define FALLBACK_WIFI_SSID "YOUR_WIFI_SSID"
-#define FALLBACK_WIFI_PASS "YOUR_WIFI_PASSWORD"
 
 // --- Bluetooth setup on an enrolled board ---
 // Use the same unique device ID and 32-byte key as the backend enrollment.
-// Leave all three empty for a legacy board that already has Wi-Fi configured.
+// Supply an HTTPS backend origin. Leave all three empty only for a build
+// without Bluetooth pairing, such as a legacy board with saved Wi-Fi.
 #define HYGROW_SETUP_DEVICE_ID ""
 #define HYGROW_SETUP_BOOTSTRAP_KEY_HEX ""
 #define HYGROW_SETUP_API_URL ""
 
 // --- Web Doctor Admin Password (single-owner login) ---
-// Fallback ONLY: used on first boot (blank NVS) or after the BOOT-button
-// 10-second auth reset, whichever comes first. Once a password is saved via
-// the Web UI's Login/Set Password overlay, it lives in NVS and this value is
-// ignored — same pattern as every other FALLBACK_* credential in this file.
-// This macro must still be DEFINED even if you want that behavior — leave
-// it as an explicit empty string ("") to ship "Unconfigured" (Set Password
-// modal on first connect); simply omitting the #define entirely now fails
-// the build rather than silently defaulting to "".
+// Used when the board has no saved password. An empty value uses the default
+// pairing password on enrolled boards and opens setup on unenrolled boards.
+// A 30-second BOOT ownership reset restores the pairing password.
 #define FALLBACK_ADMIN_PASS ""
 
-// --- Firebase Fallback Credentials ---
+// --- Paired device authentication ---
+// Public API key for exchanging the backend-issued Firebase Auth token.
 #define FALLBACK_FIREBASE_API_KEY "YOUR_FIREBASE_WEB_API_KEY"
-#define FALLBACK_FIREBASE_PROJECT_ID "YOUR_FIREBASE_PROJECT_ID"
-#define FALLBACK_FIREBASE_USER_EMAIL "device1@yourproject.com"
-#define FALLBACK_FIREBASE_USER_PASSWORD "YOUR_SECURE_PASSWORD"
-
-// --- Firestore Default Collection ---
-// One document per device lives at <collection>/<device id below> and holds
-// that device's CURRENT state — this is NOT a log of historical readings.
-// Change this only if you already have an existing deployment using a
-// different collection name.
-#define FALLBACK_FIRESTORE_COLLECTION "devices"
 
 // --- Device Identity ---
 // Used to separate data if you have multiple ESP32s running this firmware

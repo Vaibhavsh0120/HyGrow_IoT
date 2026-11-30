@@ -7,8 +7,8 @@
 // 1. UI STATE & NAVIGATION
 // ============================================================================
 const tabsData = {
-    labels: ["Dashboard & Vitals", "TDS", "Air Temp & Hum", "Water Temp", "Light", "Water Level", "pH", "Live Calibration", "System Settings", "Terminal", "Pair Device"],
-    icons: ["monitoring", "water_drop", "thermostat", "device_thermostat", "light_mode", "waves", "science", "settings_input_component", "settings", "terminal", "settings_input_component"],
+    labels: ["Dashboard & Vitals", "TDS", "Air Temp & Hum", "Water Temp", "Light", "Water Level", "pH", "Live Calibration", "System Settings", "Terminal"],
+    icons: ["monitoring", "water_drop", "thermostat", "device_thermostat", "light_mode", "waves", "science", "settings_input_component", "settings", "terminal"],
     activeStyle: "text-white font-bold bg-white/10 rounded-2xl shadow-inner",
     inactiveStyle: "text-on-surface-variant font-medium hover:bg-white/10 hover:text-white rounded-2xl transition-colors duration-200",
     // #sideNav only ever renders at lg (1024px+) now — see the breakpoint
@@ -59,8 +59,11 @@ let lastTelemetryReceivedAt = 0;
 let lastConfirmedDemo = false;
 let featuresDirty = false;
 let featuresSubmitting = false;
-let lastConfirmedFbEnabled = false;
-let fbEnabledDirty = false;
+let lastConfirmedCloudEnabled = false;
+let cloudEnabledDirty = false;
+let cloudSubmitting = false;
+let cloudPaired = false;
+let cloudVitals = null;
 // Keyed by short sensor id (tds/dht/ph/wt/wl/light), matching S_EN_INDEX/
 // TAB_TO_SENSOR_ID elsewhere in this file.
 let lastConfirmedSensorEnabled = {};
@@ -76,29 +79,28 @@ const SETTINGS_GROUPS = {
     network: { card: 'settings-network-card', save: 'btn-save-wifi' },
     password: { card: 'settings-password-card', save: 'btn-change-password' },
     features: { card: 'settings-feature-flags-card', save: 'btn-save-features', discard: 'btn-discard-features' },
-    cloud: { card: 'settings-cloud-card', save: 'btn-save-firebase' },
+    cloud: { card: 'settings-cloud-card', save: 'btn-save-cloud', discard: 'btn-discard-cloud' },
     pinout: { card: 'settings-pinout-card', save: 'btn-save-pins', discard: 'btn-discard-pins' },
     timing: { card: 'settings-timing-card', save: 'btn-save-intervals' }
 };
 const SETTINGS_FIELDS = {
     network: { 'cfg-wifi-ssid': 'wifi_ssid', 'cfg-wifi-pass': 'wifi_pass' },
-    cloud: { 'cfg-fb-proj': 'fb_proj', 'cfg-fb-api': 'fb_api', 'cfg-fb-email': 'fb_email', 'cfg-fb-pass': 'fb_pass', 'cfg-fb-col': 'fb_col' },
-    timing: { 'cfg-int-read': 'int_read', 'cfg-int-ws': 'int_ws', 'cfg-int-vit': 'int_vit', 'cfg-int-fb': 'int_fb' }
+    timing: { 'cfg-int-read': 'int_read', 'cfg-int-ws': 'int_ws', 'cfg-int-vit': 'int_vit', 'cfg-int-cloud': 'int_cloud' }
 };
 
 function isSettingsGroupDirty(group) {
     if (group === 'features') return featuresDirty;
     if (group === 'pinout') return pinoutDirty;
+    if (group === 'cloud') return cloudEnabledDirty;
     if (group === 'password') return ['cfg-pass-current', 'cfg-pass-new', 'cfg-pass-confirm'].some(id => !!document.getElementById(id)?.value);
     const fields = SETTINGS_FIELDS[group];
-    const fieldChanged = Object.keys(fields).some(id => {
+    return Object.keys(fields).some(id => {
         const input = document.getElementById(id);
-        if (!input) return false;
+        if (!input || (id === 'cfg-int-cloud' && !cloudPaired)) return false;
         const current = String(hasConfigSnapshot ? (globalConfigCache[fields[id]] ?? '') : (input.defaultValue ?? ''));
-        const blankKeepsSecret = ['cfg-wifi-pass', 'cfg-fb-pass'].includes(id) && input.value === '';
+        const blankKeepsSecret = id === 'cfg-wifi-pass' && input.value === '';
         return input.value !== current && !blankKeepsSecret;
     });
-    return fieldChanged || (group === 'cloud' && fbEnabledDirty);
 }
 
 function updateUnsavedChanges() {
@@ -121,7 +123,7 @@ function updateUnsavedChanges() {
 }
 
 function discardSettingsGroup(group) {
-    if (group === 'features' || group === 'pinout') {
+    if (group === 'features' || group === 'pinout' || group === 'cloud') {
         document.getElementById(SETTINGS_GROUPS[group].discard)?.click();
     } else if (group === 'password') {
         ['cfg-pass-current', 'cfg-pass-new', 'cfg-pass-confirm'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
@@ -131,13 +133,6 @@ function discardSettingsGroup(group) {
             const el = document.getElementById(id);
             if (el) el.value = String(hasConfigSnapshot ? (globalConfigCache[key] ?? '') : (el.defaultValue ?? ''));
         });
-        if (group === 'cloud') {
-            const checkbox = document.getElementById('cfg-fb-enabled');
-            if (checkbox) checkbox.checked = lastConfirmedFbEnabled;
-            fbEnabledDirty = false;
-            document.getElementById('btn-discard-fb-enabled')?.classList.add('hidden');
-            validateFirebaseForm();
-        }
         if (group === 'network') validateWifiForm();
     }
     updateUnsavedChanges();
@@ -247,7 +242,6 @@ const bottomNavItems = [
     { index: 7, icon: 'settings_input_component', label: 'Calibration' },
     { index: 9, icon: 'terminal', label: 'Terminal' },
     { index: 8, icon: 'settings', label: 'Settings' },
-    { index: 10, icon: 'settings_input_component', label: 'Pair' },
 ];
 
 function initBottomNav() {
@@ -347,7 +341,6 @@ function switchTab(index, element) {
 
     if (currentTabId === 8) clearSavedPasswordReveals();
     currentTabId = index;
-    if (index === 10) refreshPairingOwners?.();
     const navTabsContainer = document.getElementById('nav-tabs');
 
     // element is optional (chunk 4d) — callers outside the sidebar itself
@@ -949,8 +942,10 @@ function handleChangePasswordResult(msg) {
 // still returning the stale value), get rejected, and only then fall back to
 // the login screen. Clearing it here skips straight there.
 function handleLogoutResult(msg) {
-    if (msg.ok) { clearPairingCode(); clearSavedPasswordReveals(); }
     if (!msg.ok) return; // nothing to clean up client-side if the server didn't confirm
+    clearSavedPasswordReveals();
+    cloudVitals = null;
+    renderCloudStatus();
     setStoredAuthToken('');
     deviceAuthenticated = false;
     lastTelemetry = null;
@@ -1017,8 +1012,8 @@ function onOpen(event) {
 
 function onClose(event) {
     clearSavedPasswordReveals();
-    clearPairingCode();
-    document.getElementById('pair-owners')?.replaceChildren();
+    cloudVitals = null;
+    renderCloudStatus();
     if (linkStatusTimer) clearTimeout(linkStatusTimer);
     deviceAuthenticated = false;
     lastTelemetry = null;
@@ -1065,12 +1060,6 @@ function retryConnectionNow() {
 //      mid-flight) doesn't leave a button stuck showing "Saving..." forever.
 // ------------------------------------------------------------------
 const ACK_TIMEOUT_MS = 5000;
-// Commands that can legitimately take longer than the default ack timeout.
-// test_firebase does up to two HTTPS round trips server-side (Identity
-// Toolkit sign-in + a Firestore GET), each capped at 7s on the device — so
-// the client timeout has to comfortably exceed that worst case, or a
-// successful device-side check could still show up as "timed out" here.
-const COMMAND_TIMEOUT_OVERRIDES = { test_firebase: 16000, pairing: 20000 };
 let pendingCommands = []; // { id, command, resolve, reject, timer }
 let nextPendingId = 1;
 // Separate from pendingCommands above: reset_sensor_pin only acks on
@@ -1137,11 +1126,10 @@ function sendCommand(payload) {
             return;
         }
         const id = nextPendingId++;
-        const timeoutMs = COMMAND_TIMEOUT_OVERRIDES[payload.command] || ACK_TIMEOUT_MS;
         const timer = setTimeout(() => {
             pendingCommands = pendingCommands.filter((p) => p.id !== id);
             reject(new Error('No response from the device — it may be offline.'));
-        }, timeoutMs);
+        }, ACK_TIMEOUT_MS);
         pendingCommands.push({ id, command: payload.command, resolve, reject, timer });
     });
 }
@@ -1157,11 +1145,6 @@ function runSaveButton(btn, payload, savedText, idleText) {
     sendCommand(payload).then(() => {
         btn.disabled = false;
         btn.innerText = savedText || 'Saved!';
-        if (payload.command === 'save_firebase') {
-            const password = document.getElementById('cfg-fb-pass');
-            if (password && password.value === payload.pass) password.value = '';
-            updateUnsavedChanges();
-        }
         setTimeout(() => { btn.innerText = original; }, 2000);
     }).catch((err) => {
         btn.disabled = false;
@@ -1214,36 +1197,42 @@ function updateVitals(msg) {
         wifiText.innerText = msg.wifi_status === 'pairing' ? 'Bluetooth setup is open' : 'Wi-Fi disconnected';
     }
 
-    // Fix (gap #3): surface Firebase/Firestore upload health
-    // (firebase_ready, firebase_last_ok_ms, firebase_last_error) — all
-    // already sent by the backend, none of it previously shown anywhere, so
-    // uploads could fail silently forever with zero visibility here.
-    const fbDot = document.getElementById('dash-fb-status-dot');
-    const fbText = document.getElementById('dash-fb-status-text');
-    if (fbDot && fbText) {
-        fbDot.classList.remove('bg-white/30', 'bg-secondary', 'bg-error', 'animate-pulse');
-        if (msg.firebase_ready) {
-            fbDot.classList.add('bg-secondary');
-            // Both firebase_last_ok_ms and the device's uptime are millis()
-            // timestamps from the same clock, so (uptime_ms - last_ok_ms)
-            // gives elapsed time since the last successful upload without
-            // needing the browser's clock at all.
-            const secsAgo = msg.firebase_last_ok_ms ? Math.max(0, Math.floor((u * 1000 - msg.firebase_last_ok_ms) / 1000)) : null;
-            if (secsAgo !== null && !isNaN(secsAgo)) {
-                const mins = Math.floor(secsAgo / 60);
-                fbText.innerText = mins > 0 ? `Last upload: ${mins}m ago` : `Last upload: ${secsAgo}s ago`;
-            } else {
-                fbText.innerText = 'Uploading normally';
-            }
-        } else if (msg.firebase_last_error && msg.firebase_last_error.length > 0) {
-            fbDot.classList.add('bg-error');
-            fbText.innerText = `Last error: ${msg.firebase_last_error}`;
+    cloudVitals = msg;
+    if (typeof msg.cloud_paired === 'boolean' && msg.cloud_paired !== cloudPaired) {
+        updateCloudAvailability(msg.cloud_paired);
+        updateCloudDraft();
+    }
+    renderCloudStatus();
+}
+
+function renderCloudStatus() {
+    const dot = document.getElementById('cloud-status-dot');
+    const status = document.getElementById('cloud-status-text');
+    if (!dot || !status) return;
+
+    let color = 'bg-white/30';
+    let message = 'Waiting for upload status';
+    if (!lastConfirmedCloudEnabled) {
+        message = 'Cloud uploads paused';
+    } else if (cloudVitals?.cloud_last_error) {
+        color = 'bg-error';
+        message = cloudVitals.cloud_last_error;
+    } else if (cloudVitals?.cloud_ready) {
+        color = 'bg-secondary';
+        const uploadTime = cloudVitals.cloud_last_ok_ms;
+        const ageSeconds = Math.max(0, Math.floor((cloudVitals.uptime * 1000 - uploadTime) / 1000));
+        if (uploadTime && Number.isFinite(ageSeconds)) {
+            const age = ageSeconds >= 60 ? Math.floor(ageSeconds / 60) + 'm' : ageSeconds + 's';
+            message = 'Last upload ' + age + ' ago';
         } else {
-            fbDot.classList.add('bg-white/30');
-            fbText.innerText = 'No uploads yet. Check Firebase Upload and credentials in Settings → Cloud Provisioning.';
+            message = 'Cloud uploads active';
         }
     }
+    dot.classList.remove('bg-white/30', 'bg-secondary', 'bg-error');
+    dot.classList.add(color);
+    if (status.textContent !== message) status.textContent = message;
 }
+
 
 const DASH_SENSOR_DOTS = {
     1: ['dash-dot-tds'],
@@ -1543,7 +1532,7 @@ let lastPinValidationOk = true;
 // card (Part 5.9b) — covers BOTH the 8 pin fields and the 6 per-sensor
 // Enabled toggles living in the same card, saved/discarded together via
 // btn-save-pins/btn-discard-pins. Mirrors the simpler single-field pattern
-// used by Feature Flags (setFeaturesDirty()) and Cloud Provisioning
+// used by Feature Flags (setFeaturesDirty()) and Cloud telemetry
 // further down, just checking more inputs at once. Module-scope (not just
 // inside DOMContentLoaded) so updateConfigForm() can call it directly
 // after a fresh config frame updates lastConfirmedSensorEnabled/pin values,
@@ -1580,15 +1569,7 @@ function recomputePinoutDirty() {
     if (btnDiscardPins) btnDiscardPins.classList.toggle('hidden', !dirty);
 }
 
-// Client-side form validation (Part 2.3 / Forms) — stop users from saving
-// an empty Wi-Fi name or a Firebase Project ID that isn't shaped like a
-// real one. Module-scope for the same reason as validateAllPinFields()
-// above: updateConfigForm() re-runs these after a fresh "config" WS frame
-// repopulates the fields. The real safety boundary is server-side
-// (save_wifi/save_firebase in command_handlers.cpp) — this is a UX nicety
-// that fails fast without a round trip.
-const FIREBASE_PROJECT_ID_RE = /^[a-z0-9-]{6,30}$/;
-
+// Validate the network name before sending it to the device.
 function validateWifiForm() {
     const ssidEl = document.getElementById('cfg-wifi-ssid');
     const err = document.getElementById('cfg-wifi-error');
@@ -1603,23 +1584,39 @@ function validateWifiForm() {
     return !problem;
 }
 
-function validateFirebaseForm() {
-    const projEl = document.getElementById('cfg-fb-proj');
-    const err = document.getElementById('cfg-fb-error');
-    if (!projEl) return true;
-    const val = projEl.value.trim();
-    // Empty is allowed — that's how Firebase provisioning gets cleared.
-    // Only a non-empty value has to look like a real project ID (lowercase
-    // letters/digits/hyphens, 6-30 chars, no leading/trailing hyphen —
-    // Google's own Firebase project ID rules).
-    const problem = val.length > 0 && (!FIREBASE_PROJECT_ID_RE.test(val) || val.startsWith('-') || val.endsWith('-'));
-    projEl.classList.toggle('border-error', problem);
-    projEl.classList.toggle('text-error', problem);
-    if (err) {
-        err.innerText = 'Invalid Project ID. Use 6-30 lowercase letters, digits, or hyphens (no leading/trailing hyphen).';
-        err.classList.toggle('hidden', !problem);
+function updateCloudAvailability(paired) {
+    cloudPaired = paired;
+    const localMessage = document.getElementById('settings-cloud-local');
+    if (localMessage) {
+        localMessage.classList.toggle('hidden', paired);
+        localMessage.textContent = globalConfigCache.app_provisioned
+            ? 'Pair this device over Bluetooth in the HyGrow mobile app to enable cloud uploads.'
+            : 'Readings are available locally in Web Doctor.';
     }
-    return !problem;
+    document.getElementById('settings-cloud-paired')?.classList.toggle('hidden', !paired);
+    document.getElementById('settings-cloud-timing')?.classList.toggle('hidden', !paired);
+    if (!paired) {
+        const toggle = document.getElementById('cfg-cloud-enabled');
+        if (toggle) toggle.checked = lastConfirmedCloudEnabled;
+        const feedback = document.getElementById('cloud-action-status');
+        if (feedback) {
+            feedback.textContent = '';
+            feedback.classList.add('hidden');
+        }
+    }
+}
+
+function updateCloudDraft() {
+    const toggle = document.getElementById('cfg-cloud-enabled');
+    const save = document.getElementById('btn-save-cloud');
+    const discard = document.getElementById('btn-discard-cloud');
+    cloudEnabledDirty = !!(cloudPaired && toggle && toggle.checked !== lastConfirmedCloudEnabled);
+    if (save) save.disabled = cloudSubmitting || !cloudEnabledDirty;
+    if (discard) {
+        discard.classList.toggle('hidden', !cloudEnabledDirty);
+        discard.disabled = cloudSubmitting;
+    }
+    updateUnsavedChanges();
 }
 
 function updateConfigForm(msg) {
@@ -1629,35 +1626,22 @@ function updateConfigForm(msg) {
             const el = document.getElementById(id);
             if (!el) return;
             const oldValue = String(hasConfigSnapshot ? (globalConfigCache[key] ?? '') : (el.defaultValue ?? ''));
-            const blankKeepsSecret = ['cfg-wifi-pass', 'cfg-fb-pass'].includes(id) && el.value === '';
+            const blankKeepsSecret = id === 'cfg-wifi-pass' && el.value === '';
             if (el.value !== oldValue && !blankKeepsSecret) draftFields.add(id);
         });
     });
-    const deviceId = document.getElementById('cfg-device-name');
-    if (deviceId && (!hasConfigSnapshot || deviceId.value === (globalConfigCache.dev_id || ''))) {
-        deviceId.value = msg.dev_id || '';
-    }
-    const account = document.getElementById('cfg-fb-email');
-    if (account) account.placeholder = msg.fb_auto_email || 'Created automatically when blank';
     const appProvisioned = msg.app_provisioned === true;
-    for (const id of ['settings-network-card', 'settings-cloud-card']) {
-        document.getElementById(id)?.classList.toggle('hidden', appProvisioned);
-    }
+    document.getElementById('settings-network-card')?.classList.toggle('hidden', appProvisioned);
     document.getElementById('settings-app-pairing-note')?.classList.toggle('hidden', !appProvisioned);
-    globalConfigCache = msg; // Cache for CSV export
+    globalConfigCache = msg;
     hasConfigSnapshot = true;
+    updateCloudAvailability(msg.cloud_paired === true);
 
-    ['network', 'cloud'].forEach(group => {
-        Object.entries(SETTINGS_FIELDS[group]).forEach(([id, key]) => {
-            const el = document.getElementById(id);
-            if (el && !draftFields.has(id)) el.value = msg[key] || '';
-        });
+    Object.entries(SETTINGS_FIELDS.network).forEach(([id, key]) => {
+        const el = document.getElementById(id);
+        if (el && !draftFields.has(id)) el.value = msg[key] || '';
     });
-
-    // Re-run form validation now that fresh values landed in these fields —
-    // same reasoning as the pin-field re-validation below.
-    if (typeof validateWifiForm === 'function') validateWifiForm();
-    if (typeof validateFirebaseForm === 'function') validateFirebaseForm();
+    validateWifiForm();
 
     // Note: raw pH offset/slope and TDS K-factor are no longer shown as
     // editable fields — the guided calibration wizard (btn-cal-ph-7/4/save,
@@ -1666,21 +1650,13 @@ function updateConfigForm(msg) {
     // wizard's math and the CSV export, so nothing here needs to write them
     // into the DOM.
 
-    // Feature Flags — fb_en and demo_mode are both staged now (Part 5.9,
-    // see the Settings > Feature Flags / Cloud Provisioning wiring further
-    // down): lastConfirmedDemo/lastConfirmedFbEnabled always track the
-    // device's real value from every config frame, but the visible
-    // checkbox is only overwritten when the card has no unsaved edit in
-    // progress — otherwise an incoming config frame (e.g. triggered by
-    // this same user's OWN save in a different card) would silently wipe
-    // out a change they haven't hit Save on yet, which is exactly the kind
-    // of surprise staging is meant to prevent. The sensor-page Demo Mode
-    // toggles are NOT staged (see handleSensorPageDemoToggle() below) so
-    // they always mirror msg.demo directly, same as before.
     lastConfirmedDemo = !!msg.demo;
-    lastConfirmedFbEnabled = !!msg.fb_en;
+    lastConfirmedCloudEnabled = !!msg.cloud_en;
     if (!featuresDirty && document.getElementById('cfg-demo-mode')) document.getElementById('cfg-demo-mode').checked = lastConfirmedDemo;
-    if (!fbEnabledDirty && document.getElementById('cfg-fb-enabled')) document.getElementById('cfg-fb-enabled').checked = lastConfirmedFbEnabled;
+    const cloudToggle = document.getElementById('cfg-cloud-enabled');
+    if (cloudToggle && (!cloudEnabledDirty || !cloudPaired)) cloudToggle.checked = lastConfirmedCloudEnabled;
+    updateCloudDraft();
+    renderCloudStatus();
 
     // Demo Mode toggle duplicated on the per-sensor and dual-sensor pages
     // (see handleSensorPageDemoToggle() further
@@ -1763,7 +1739,7 @@ function updateConfigForm(msg) {
     // after failed startup validation), and the toggle should show that.
     if (msg.s_en && msg.s_en.length >= 6) {
         // lastConfirmedSensorEnabled always tracks the device's real value
-        // from every config frame, same as lastConfirmedDemo/lastConfirmedFbEnabled
+        // from every config frame, same as lastConfirmedDemo/lastConfirmedCloudEnabled
         // above. The visible Settings-card checkbox is only overwritten when
         // the pinout card has no unsaved edit in progress (Part 5.9b) — see
         // recomputePinoutDirty()/btn-save-pins below. tabsData.enabled[]
@@ -1987,141 +1963,6 @@ function renderTerminal(forceBottom = false) {
 // ============================================================================
 // 4. EVENT LISTENERS & DOM BINDING
 // ============================================================================
-function clearPairingCode() {
-    const canvas = document.getElementById('pair-qr');
-    if (canvas) {
-        canvas.hidden = true;
-        canvas.width = 1;
-        canvas.height = 1;
-    }
-    const code = document.getElementById('pair-code');
-    if (code) {
-        code.hidden = true;
-        code.textContent = '';
-    }
-    const status = document.getElementById('pair-status');
-    if (status) status.textContent = '';
-}
-
-function showPairingCode(result) {
-    clearPairingCode();
-    const canvas = document.getElementById('pair-qr');
-    const code = document.getElementById('pair-code');
-    const status = document.getElementById('pair-status');
-    const url = 'hygrow://pair?deviceUid=' + encodeURIComponent(result.deviceUid) + '&code=' + encodeURIComponent(result.code);
-    const qr = qrcode(0, 'M');
-    qr.addData(url);
-    qr.make();
-    const cells = qr.getModuleCount();
-    const scale = 6;
-    const margin = 4;
-    canvas.width = canvas.height = (cells + 2 * margin) * scale;
-    const context = canvas.getContext('2d');
-    if (context) {
-        context.fillStyle = '#fff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.fillStyle = '#000';
-        for (let row = 0; row < cells; row++) {
-            for (let column = 0; column < cells; column++) {
-                if (qr.isDark(row, column)) context.fillRect((column + margin) * scale, (row + margin) * scale, scale, scale);
-            }
-        }
-        canvas.hidden = false;
-    }
-    code.textContent = result.code;
-    code.hidden = false;
-    status.textContent = 'Scan this QR in HyGrow. You can use the same code again.';
-}
-
-let refreshPairingOwners;
-
-function initPairingPage() {
-    const open = document.getElementById('btn-open-pairing');
-    if (!open) return;
-    const input = document.getElementById('cfg-device-name');
-    const save = document.getElementById('btn-save-device-name');
-    const owners = document.getElementById('pair-owners');
-    const ownersStatus = document.getElementById('pair-owners-status');
-    const qrStatus = document.getElementById('pair-status');
-    const generate = document.getElementById('pair-generate');
-    const refresh = document.getElementById('pair-refresh');
-    const more = document.getElementById('pair-more');
-    let nextPage = '';
-    let busy = false;
-
-    save.addEventListener('click', () => {
-        input.value = input.value.trim();
-        if (!input.value) {
-            input.reportValidity();
-            return;
-        }
-        runSaveButton(save, {command:'pairing', action:'rename', argument:input.value},
-            'Device name saved', 'Save Device Name');
-    });
-
-    async function request(action, argument, status, apply) {
-        if (busy) return;
-        busy = true;
-        status.textContent = 'Contacting Firebase…';
-        try {
-            const result = await sendCommand({command:'pairing', action, argument});
-            status.textContent = '';
-            apply(result);
-        } catch (error) {
-            status.textContent = error.message;
-        } finally {
-            busy = false;
-        }
-    }
-
-    function loadOwners(pageToken = '') {
-        if (busy) return;
-        if (!pageToken) {
-            owners.replaceChildren();
-            more.hidden = true;
-        }
-        void request('owners', pageToken, ownersStatus, result => {
-            nextPage = result.nextPageToken;
-            more.hidden = !nextPage;
-            for (const owner of result.owners) {
-                const item = document.createElement('li');
-                item.className = 'flex items-center justify-between gap-4';
-                const label = document.createElement('span');
-                label.style.overflowWrap = 'anywhere';
-                label.textContent = owner.label || owner.uid;
-                const toggle = document.createElement('button');
-                toggle.type = 'button';
-                toggle.className = 'bg-white/10 font-label-md px-4 py-2 rounded-xl';
-                const account = owner.label || owner.uid;
-                const update = () => {
-                    label.textContent = owner.blocked ? account + ' (blocked)' : account;
-                    toggle.textContent = owner.blocked ? 'Unblock' : 'Block';
-                    toggle.setAttribute('aria-label', toggle.textContent + ' ' + account);
-                };
-                toggle.addEventListener('click', () => {
-                    const blocked = !owner.blocked;
-                    void request(blocked ? 'block' : 'unblock', owner.uid, ownersStatus, () => {
-                        owner.blocked = blocked;
-                        update();
-                        ownersStatus.textContent = blocked ? 'Account blocked.' : 'Account unblocked.';
-                    });
-                });
-                update();
-                item.append(label, toggle);
-                owners.appendChild(item);
-            }
-            if (!owners.children.length) ownersStatus.textContent = 'No accounts linked yet.';
-        });
-    }
-
-    refreshPairingOwners = loadOwners;
-    open.addEventListener('click', () => switchTab(10));
-    document.getElementById('pair-back').addEventListener('click', () => { clearPairingCode(); switchTab(8); });
-    generate.addEventListener('click', () => { void request('show', '', qrStatus, showPairingCode); });
-    refresh.addEventListener('click', () => loadOwners());
-    more.addEventListener('click', () => { if (nextPage) loadOwners(nextPage); });
-}
-
 const revealedSavedPasswords = new Map();
 let passwordRevealGeneration = 0;
 
@@ -2176,7 +2017,6 @@ async function togglePasswordReveal(button) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    initPairingPage();
     setInterval(() => {
         if (lastTelemetry) { refreshSensorStatuses(); renderCurrentReadings(); }
     }, 1000);
@@ -2242,7 +2082,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ------------------------------------------------------------------
     // hg-secret-field reveal toggles — one handler wires every eye-icon
-    // button in the app (Web API Key, Firebase password, admin current/
+    // button in the app (Wi-Fi password, admin current/
     // new/confirm password). Each button's data-reveal-target points at
     // the input id it controls; toggling swaps type password<->text and
     // swaps the Material icon between "visibility" and "visibility_off".
@@ -2424,23 +2264,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Client-side form validation (Part 2.3 / Forms) — stop users from
-    // saving an empty Wi-Fi name or a Firebase Project ID that isn't shaped
-    // like a real one. validateWifiForm()/validateFirebaseForm() themselves
-    // are defined at module scope (near validateAllPinFields) so
-    // updateConfigForm() can also re-run them after a fresh "config" frame
-    // repopulates these fields — just wire up the live listeners here.
     const wifiSsidInput = document.getElementById('cfg-wifi-ssid');
     if (wifiSsidInput) {
         wifiSsidInput.addEventListener('input', validateWifiForm);
         wifiSsidInput.addEventListener('change', validateWifiForm);
     }
-    const fbProjInput = document.getElementById('cfg-fb-proj');
-    if (fbProjInput) {
-        fbProjInput.addEventListener('input', validateFirebaseForm);
-        fbProjInput.addEventListener('change', validateFirebaseForm);
-    }
-
     const btnSaveWifi = document.getElementById('btn-save-wifi');
     if(btnSaveWifi) {
         btnSaveWifi.addEventListener('click', () => {
@@ -2464,104 +2292,56 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ------------------------------------------------------------------
-    // Settings > Cloud Provisioning card — Firebase Upload toggle, staged.
-    // Folded into the existing Save Credentials button rather than getting
-    // its own Save button: it's the same "everything about Firebase lives
-    // in this one card" grouping the card's original comment already
-    // established, just extended to include staging. On click: if the
-    // toggle is dirty, send save_features first (fb_en only — passing the
-    // live cfg-demo-mode checkbox value keeps Demo Mode from being pulled
-    // in by a save that's only about Firebase), then always send
-    // save_firebase for the credential fields exactly as before. Both
-    // requests share runSaveButton's disabled/"Saving…" UI on btnSaveFb;
-    // if the save_features leg fails, save_firebase is skipped entirely
-    // rather than saving credentials while silently leaving the toggle
-    // change unsent.
-    // ------------------------------------------------------------------
-    const btnSaveFb = document.getElementById('btn-save-firebase');
-    const btnDiscardFbEnabled = document.getElementById('btn-discard-fb-enabled');
-    const cfgFbEnabled = document.getElementById('cfg-fb-enabled');
+    const cloudToggle = document.getElementById('cfg-cloud-enabled');
+    const saveCloud = document.getElementById('btn-save-cloud');
+    const checkCloud = document.getElementById('btn-check-cloud');
+    const cloudActionStatus = document.getElementById('cloud-action-status');
 
-    const setFbEnabledDirty = (dirty) => {
-        fbEnabledDirty = dirty;
-        if (btnDiscardFbEnabled) btnDiscardFbEnabled.classList.toggle('hidden', !dirty);
-        updateUnsavedChanges();
+    const showCloudAction = (message, failed = false) => {
+        cloudActionStatus.textContent = message;
+        cloudActionStatus.classList.toggle('hidden', !message);
+        cloudActionStatus.classList.toggle('text-error', failed);
     };
 
-    if (cfgFbEnabled) {
-        cfgFbEnabled.addEventListener('change', () => {
-            setFbEnabledDirty(cfgFbEnabled.checked !== lastConfirmedFbEnabled);
-        });
-    }
-
-    if (btnDiscardFbEnabled) {
-        btnDiscardFbEnabled.addEventListener('click', () => {
-            if (cfgFbEnabled) cfgFbEnabled.checked = lastConfirmedFbEnabled;
-            setFbEnabledDirty(false);
-        });
-    }
-
-    if(btnSaveFb) {
-        btnSaveFb.addEventListener('click', () => {
-            if (!validateFirebaseForm()) return;
-            const fbPassEl = document.getElementById('cfg-fb-pass');
-            const rawFbPass = fbPassEl ? fbPassEl.value : '';
-            const newFbPass = (rawFbPass && rawFbPass !== (globalConfigCache.fb_pass || '')) ? rawFbPass : '';
-            const payload = {
-                command: "save_firebase",
-                proj: document.getElementById('cfg-fb-proj').value,
-                api: document.getElementById('cfg-fb-api').value,
-                email: document.getElementById('cfg-fb-email').value,
-                pass: newFbPass,
-                col: document.getElementById('cfg-fb-col').value
-            };
-            const wasDirty = fbEnabledDirty;
-            const submittedFbEnabled = !!cfgFbEnabled?.checked;
-            const sendCredentials = () => runSaveButton(btnSaveFb, payload, "Credentials Saved", "Save Credentials");
-            if (wasDirty && cfgFbEnabled) {
-                const original = btnSaveFb.innerText;
-                btnSaveFb.disabled = true;
-                btnSaveFb.innerText = 'Saving…';
-                sendFeatureFlags({ fb_en: submittedFbEnabled }).then(() => {
-                    lastConfirmedFbEnabled = submittedFbEnabled;
-                    setFbEnabledDirty(cfgFbEnabled.checked !== lastConfirmedFbEnabled);
-                    btnSaveFb.disabled = false;
-                    btnSaveFb.innerText = original;
-                    sendCredentials();
-                }).catch((err) => {
-                    btnSaveFb.disabled = false;
-                    btnSaveFb.innerText = 'Not saved — ' + (err && err.message ? err.message : 'error');
-                    setTimeout(() => { btnSaveFb.innerText = original; }, 3000);
-                });
-            } else {
-                sendCredentials();
-            }
-        });
-    }
-
-    // Test Connection — real check (test_firebase command) against whatever
-    // is currently SAVED on the device, not whatever is currently typed in
-    // the form. Signs in via Identity Toolkit and does a live Firestore read
-    // (see firebaseTestConnection() in firebase.cpp). Uses its own longer
-    // ack timeout via COMMAND_TIMEOUT_OVERRIDES since it's a live network
-    // round trip on the device, not an instant NVS write.
-    const btnTestFb = document.getElementById('btn-test-firebase');
-    if (btnTestFb) {
-        btnTestFb.addEventListener('click', () => {
-            const original = 'Test Connection';
-            btnTestFb.disabled = true;
-            btnTestFb.innerText = 'Testing…';
-            sendCommand({ command: "test_firebase" }).then(() => {
-                btnTestFb.disabled = false;
-                btnTestFb.innerText = 'Connected ✓';
-                setTimeout(() => { btnTestFb.innerText = original; }, 3000);
-            }).catch((err) => {
-                btnTestFb.disabled = false;
-                btnTestFb.innerText = 'Failed — ' + (err && err.message ? err.message : 'error');
-                setTimeout(() => { btnTestFb.innerText = original; }, 4000);
-            });
-        });
-    }
+    cloudToggle?.addEventListener('change', () => {
+        showCloudAction('');
+        updateCloudDraft();
+    });
+    document.getElementById('btn-discard-cloud')?.addEventListener('click', () => {
+        cloudToggle.checked = lastConfirmedCloudEnabled;
+        showCloudAction('');
+        updateCloudDraft();
+    });
+    saveCloud?.addEventListener('click', async () => {
+        if (cloudSubmitting || !cloudPaired || !cloudEnabledDirty) return;
+        const enabled = cloudToggle.checked;
+        cloudSubmitting = true;
+        updateCloudDraft();
+        showCloudAction('Saving upload setting…');
+        try {
+            await sendCommand({ command: 'save_features', cloud_en: enabled });
+            lastConfirmedCloudEnabled = enabled;
+            renderCloudStatus();
+            showCloudAction('Upload setting saved.');
+        } catch (error) {
+            showCloudAction(error.message, true);
+        } finally {
+            cloudSubmitting = false;
+            updateCloudDraft();
+        }
+    });
+    checkCloud?.addEventListener('click', async () => {
+        checkCloud.disabled = true;
+        showCloudAction('Checking the last upload…');
+        try {
+            await sendCommand({ command: 'test_cloud' });
+            showCloudAction('Last upload succeeded.');
+        } catch (error) {
+            showCloudAction(error.message, true);
+        } finally {
+            checkCloud.disabled = false;
+        }
+    });
 
     // ------------------------------------------------------------------
     // Client-side pin validation (Part 4 / 5.5) — validateAllPinFields()
@@ -2582,7 +2362,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ------------------------------------------------------------------
     // Save Pinout Config / Discard Changes (Part 5.9b) — staged like Feature
-    // Flags and Cloud Provisioning above, but this card buffers TWO kinds of
+    // Flags and Cloud telemetry above, but this card buffers TWO kinds of
     // field together: the 8 pin number inputs (unchanged payload shape,
     // still save_pins) and the 6 per-sensor Enabled toggles (save_sensor_enabled,
     // one command per changed sensor — the server only accepts one sensor id
@@ -2935,7 +2715,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnReset = document.getElementById('btn-factory-reset');
     if(btnReset) btnReset.addEventListener('click', () => {
         // A single confirm() popup was one accidental click away from wiping
-        // every setting on the device (Wi-Fi, Firebase, calibration, pins,
+        // every setting on the device (Wi-Fi, cloud upload settings, calibration, pins,
         // admin password — everything in state_factory_reset()). Requiring
         // the user to type the exact word "RESET" is a much stronger,
         // harder-to-fat-finger gate than a Yes/No dialog, while still being
@@ -2945,7 +2725,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // is an exact match, so there's no "wrong text" branch to handle here
         // the way the old prompt()-based flow needed — only true cancel.
         promptModal(
-            "This will permanently erase ALL settings on this device — Wi-Fi, Firebase credentials, calibration, pin assignments, and the admin password.\n\nThis cannot be undone.\n\nType RESET (all caps) to confirm:",
+            "This will permanently erase ALL settings on this device — Wi-Fi, cloud upload settings, calibration, pin assignments, and the admin password.\n\nThis cannot be undone.\n\nType RESET (all caps) to confirm:",
             "RESET",
             () => {
                 // Same reasoning as btn-reboot above: state_factory_reset() also
@@ -3223,33 +3003,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ------------------------------------------------------------------
-    // Feature Flags — Demo Mode (Settings > Feature Flags card) persists via
-    // save_features. Firebase Upload (Settings > Cloud Provisioning card)
-    // shares the same save_features command but is staged and sent
-    // separately below, alongside Save Credentials — see the
-    // btn-save-firebase handler further down.
-    //
-    // Staged (Part 5.9): unlike the Demo Mode toggle duplicated on the
-    // sensor/dual-sensor pages (which still applies immediately — see
-    // handleSensorPageDemoToggle() below, unchanged from before), the
-    // Settings > Feature Flags copy of this toggle only updates local
-    // buffered state on change now. Nothing is sent to the device until
-    // Save is clicked. This closes the gap where a live-applying toggle
-    // could show "Not saved — Connection lost..." after a disconnect even
-    // though the device had already applied and persisted the change
-    // moments earlier, before the ack made it back.
-    //
-    // Each card sends only the flag it owns. The device's save_features
-    // handler leaves omitted fields unchanged, so a staged Demo Mode edit
-    // cannot be accidentally applied by Save Credentials (or vice versa).
-    // ------------------------------------------------------------------
+    // Save only the Demo Mode flag. The cloud card saves its own flag.
     const sendFeatureFlags = (flags) => {
         const payload = { command: 'save_features', ...flags };
         return sendCommand(payload).then((msg) => {
             // reboot_required only ever comes back true when demo_mode
-            // itself just changed (see save_features, command_handlers.cpp)
-            // — Firebase-only changes stay reboot-free, so this never fires
-            // for the cfg-fb-enabled toggle.
+            // itself changed (see save_features in command_handlers.cpp).
             if (msg && msg.reboot_required) {
                 confirmReboot(
                     `Demo Mode ${payload.demo ? "enabled" : "disabled"}. The ESP32 must reboot to safely apply this change. Reboot now?`,
@@ -3404,10 +3163,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // ------------------------------------------------------------------
-    // Timing card (Part 5.8) — sample rate / WS push / vitals push / Firestore
-    // push, all in ms. Same "omit-to-leave-unchanged" pattern as save_pins;
-    // here we just always send all four current field values.
-    // ------------------------------------------------------------------
+    // Timing card intervals are in milliseconds.
     const btnSaveIntervals = document.getElementById('btn-save-intervals');
     if (btnSaveIntervals) {
         btnSaveIntervals.addEventListener('click', () => {
@@ -3420,9 +3176,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 command: "save_intervals",
                 int_read: clamp(document.getElementById('cfg-int-read')?.value, 2000),
                 int_ws: clamp(document.getElementById('cfg-int-ws')?.value, 1000),
-                int_vit: clamp(document.getElementById('cfg-int-vit')?.value, 1000),
-                int_fb: clamp(document.getElementById('cfg-int-fb')?.value, 10000)
+                int_vit: clamp(document.getElementById('cfg-int-vit')?.value, 1000)
             };
+            if (cloudPaired) {
+                payload.int_cloud = clamp(document.getElementById('cfg-int-cloud')?.value, 10000);
+            }
             runSaveButton(btnSaveIntervals, payload, "Saved!", "Save Timing");
         });
     }

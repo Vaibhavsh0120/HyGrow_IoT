@@ -1,7 +1,6 @@
 #include "local_network.h"
 #include "local_protocol.h"
 #include "device_pairing.h"
-#include "task_network_internal.h"
 #include <AsyncUDP.h>
 #include <ESPAsyncWebServer.h>
 #include <WiFi.h>
@@ -47,7 +46,7 @@ static void sendStatus(AsyncWebServerRequest *request)
 {
     JsonDocument doc;
     const auto snapshot = telemetryRead();
-    if (!writeStatusTelemetry(doc.to<JsonObject>(), snapshot, telemetryUptimeMs(), firebaseLastUpdated()) ||
+    if (!writeStatusTelemetry(doc.to<JsonObject>(), snapshot, telemetryUptimeMs()) ||
         doc.overflowed())
     {
         request->send(503);

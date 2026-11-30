@@ -148,8 +148,13 @@ element('cfg-pass-confirm').value = 'typed-new';
 context.handleChangePasswordResult({ok: true});
 assert.equal(element('cfg-pass-current').value, '');
 
-// A saved cloud password is write-only and must stop looking unsaved.
-vm.runInContext('sendCommand = () => ({ then(fn) { fn(); return { catch() {} }; } })', context);
-element('cfg-fb-pass').value = 'new-cloud-password';
-context.runSaveButton(element('btn-save-firebase'), {command: 'save_firebase', pass: 'new-cloud-password'});
-assert.equal(element('cfg-fb-pass').value, '');
+// Only paired devices expose editable cloud upload settings.
+vm.runInContext('cloudPaired = false; lastConfirmedCloudEnabled = false;', context);
+element('cfg-cloud-enabled').checked = true;
+context.updateCloudDraft();
+assert.equal(element('btn-save-cloud').disabled, true);
+assert.equal(element('unsaved-row-cloud').classList.contains('hidden'), true);
+vm.runInContext('cloudPaired = true;', context);
+context.updateCloudDraft();
+assert.equal(element('btn-save-cloud').disabled, false);
+assert.equal(element('unsaved-row-cloud').classList.contains('hidden'), false);

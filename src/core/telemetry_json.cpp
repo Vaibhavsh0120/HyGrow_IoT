@@ -117,63 +117,15 @@ static void writeCompactTelemetry(JsonObject out, JsonObjectConst local)
 }
 
 bool writeStatusTelemetry(JsonObject out, const TelemetrySnapshot &s,
-                          uint64_t nowMs, const String &lastUpdated)
+                          uint64_t nowMs)
 {
     JsonDocument local;
     writeTelemetryJson(local.to<JsonObject>(), s, nowMs);
     if (local.overflowed()) return false;
     writeCompactTelemetry(out, local.as<JsonObjectConst>());
     out["name"] = s.deviceId;
-    if (lastUpdated.length()) out["lastUpdated"] = lastUpdated;
-    else out["lastUpdated"] = nullptr;
-    return true;
-}
-
-// Encode JSON in Firestore's REST typed Value representation.
-static void firestoreValue(JsonObject out, JsonVariantConst value)
-{
-    if (value.isNull()) out["nullValue"] = nullptr;
-    else if (value.is<bool>()) out["booleanValue"] = value.as<bool>();
-    else if (value.is<const char *>()) out["stringValue"] = value.as<const char *>();
-    else if (value.is<JsonObjectConst>())
-    {
-        JsonObject fields = out["mapValue"]["fields"].to<JsonObject>();
-        for (JsonPairConst pair : value.as<JsonObjectConst>())
-            firestoreValue(fields[pair.key().c_str()].to<JsonObject>(), pair.value());
-    }
-    else if (value.is<uint64_t>())
-    {
-        char digits[24];
-        snprintf(digits, sizeof(digits), "%llu", static_cast<unsigned long long>(value.as<uint64_t>()));
-        out["integerValue"] = digits;
-    }
-    else out["doubleValue"] = value.as<double>();
-}
-
-bool writeTelemetryFirestore(JsonObject write, const TelemetrySnapshot &s,
-                             uint64_t nowMs, const char *documentPath)
-{
-    JsonDocument local, cloud;
-    writeTelemetryJson(local.to<JsonObject>(), s, nowMs);
-    writeCompactTelemetry(cloud.to<JsonObject>(), local.as<JsonObjectConst>());
-    if (local.overflowed() || cloud.overflowed()) return false;
-
-    JsonArray paths = write["updateMask"]["fieldPaths"].to<JsonArray>();
-    write["update"]["name"] = documentPath;
-    JsonObject fields = write["update"]["fields"].to<JsonObject>();
-    for (JsonPairConst pair : cloud.as<JsonObjectConst>())
-    {
-        paths.add(pair.key().c_str());
-        firestoreValue(fields[pair.key().c_str()].to<JsonObject>(), pair.value());
-    }
-
-    // A masked field omitted from the payload is deleted. Clear known legacy
-    // fields while preserving Firebase-provisioned owner and upload accounts.
-    for (JsonPairConst pair : local.as<JsonObjectConst>()) paths.add(pair.key().c_str());
-    paths.add("telemetry");
-
-    JsonObject transform = write["updateTransforms"].to<JsonArray>().add<JsonObject>();
-    transform["fieldPath"] = "lastUpdated";
-    transform["setToServerValue"] = "REQUEST_TIME";
+    // Keep the public status shape for older LAN readers. Local-only boards
+    // have no cloud receipt timestamp.
+    out["lastUpdated"] = nullptr;
     return true;
 }

@@ -18,19 +18,13 @@ struct ConfigState
   char wifi_ssid[33];
   char wifi_pass[65];
 
-  // Firebase
-  char fb_api_key[128];
-  char fb_project[64];
-  char fb_email[64];
-  char fb_pass[64];
-  char fb_collection[32];
   char device_id[32];
 
   // Timing (ms)
   uint32_t interval_read_ms;   // sensor sample period
   uint32_t interval_ws_ms;     // websocket push period
   uint32_t interval_vitals_ms; // vitals push period
-  uint32_t interval_fb_ms;     // firestore push period
+  uint32_t interval_cloud_ms;  // paired API worker wake interval
 
   // Calibration
   float ph_offset;
@@ -73,7 +67,7 @@ struct ConfigState
 
   // Feature flags — user-editable from Web Doctor > Settings > Feature Flags
   bool demo_mode;         // [NVS] demo    — simulate sensor data; also swaps every sensor pin to DEMO_MODE_PIN (reboot required, see save_features)
-  bool firebase_enabled;  // [NVS] fb_en   — gate the Firestore POST logic
+  bool cloud_enabled;     // [NVS] fb_en   — enable paired cloud telemetry
 
   // Feature flags — the SINGLE on/off switch per sensor. This is checked
   // everywhere a sensor's init/read/upload decision is made; pin_* above is
@@ -122,9 +116,6 @@ struct VitalsState
   uint32_t uptime_s;
   bool wifi_connected;
   char ip[16];
-  bool firebase_ready;      // reflects the outcome of the most recent real upload attempt
-  uint32_t firebase_last_ok_ms;   // millis() of last successful Firestore upload; 0 = never
-  char firebase_last_error[64];   // last upload error string; "" = no error recorded
   bool littlefs_ok;
 };
 
@@ -160,11 +151,7 @@ void state_init();          // mount NVS, load config (defaults from config.h if
 // (the command handlers in src/core/command_handlers.cpp) surface a real
 // "Failed to save" to the client instead of an unconditional ack.
 bool state_save();
-bool state_save_device_id(const char *id);
 bool state_clear_wifi();
-bool state_pairing_identity(char (&code)[33], char (&hash)[65], bool create);
-bool state_device_account(const char *project, const char *hardwareId, char (&email)[64],
-                          char (&password)[64], bool create);
 void state_factory_reset(); // wipe NVS + reboot
 
 // ---------- Crash / reboot diagnostics ----------

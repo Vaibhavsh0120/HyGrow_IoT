@@ -13,14 +13,16 @@ struct { int count() { return 1; } } ws;
 String payload;
 void wsTextAllAuthed(const String& value) { payload=value; }
 String auth_get_password_for_ws() { return "fixture-admin"; }
-String firebaseAutomaticEmail() { return "fixture-device@devices.hygrow"; }
 bool pairingEnabled() { return false; }
+bool pairingHasOwner() { return false; }
 const char *pairingDeviceId() { return currentConfig.device_id; }
 '''+serializer+r'''
 int main() {
-strcpy(currentConfig.wifi_pass,"fixture-wifi"); strcpy(currentConfig.fb_pass,"fixture-cloud");
+strcpy(currentConfig.wifi_pass,"fixture-wifi");
 broadcastConfig(); JsonDocument doc; if(deserializeJson(doc,payload)) return 2;
-for(auto field : {"admin_pass","wifi_pass","ap_pass","fb_pass"}) if(!doc[field].isNull()) { std::cerr<<"Password disclosed: "<<field; return 1; }
+for(auto field : {"admin_pass","wifi_pass","ap_pass","fb_api","fb_proj","fb_email","fb_pass","fb_col"}) {
+    if(!doc[field].isUnbound()) { std::cerr<<"Retired or private config field disclosed: "<<field; return 1; }
+}
 std::cout<<"Config password disclosure regression passed.\n";
 }
 '''

@@ -1,21 +1,21 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.1.6**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.0**, telemetry schema: **1**, discovery protocol: **1**.
 Implementation scope is `HyGrow_IoT`; no app or AI code was changed.
 
 ## Message to the app developer
 
-Implement a local sensor transport alongside the existing Firestore transport.
-HyGrow now answers IPv4 UDP discovery on **39400** and serves read-only JSON at
-**`http://<device-ip>:80/status`**. It works when Wi-Fi is connected even if the
-router has no internet. Prefer a reachable local endpoint, and use Firestore
-when local access is unavailable. Internet reachability and LAN reachability
-must be tracked separately. Use the contract below; do not hardcode a device IP
-or select the first reply when several devices answer.
+Unenrolled boards answer IPv4 UDP discovery on **39400** and serve read-only
+JSON at **`http://<device-ip>:80/status`**. Paired boards use Bonjour and an
+encrypted status exchange. Both local transports work on reachable Wi-Fi
+without internet. Paired boards also have a cloud snapshot in Firestore for
+remote access. Track internet reachability and LAN reachability separately.
+Use the contract below to match replies to the selected device.
 
-The firmware samples sensors once per configured cycle. `/status`, the embedded
-dashboard and Firestore consume the same completed sample. The cloud may hold
-an older sample because its upload cadence differs from sensor sampling.
+The firmware samples sensors once per configured cycle. Local status, the
+embedded dashboard, and paired backend uploads use the same completed
+sample. The cloud may hold an older sample because its upload cadence differs
+from sensor sampling. Unpaired boards keep readings local.
 
 ## 1. Find a device
 
@@ -51,7 +51,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "grow-01",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.1.6",
+  "firmwareVersion": "3.2.0",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -67,7 +67,7 @@ IP, port and protocol version. Fetch `/status` and verify its `deviceId` and
 `hardwareId` agree before selecting that endpoint. IDs are identifiers, not
 cryptographic device authentication.
 
-`deviceId` preserves the configured Firestore document ID. If empty, it falls
+`deviceId` preserves the configured local device ID. If empty, it falls
 back to `hardwareId`. Configure unique device IDs across physical boards.
 Do not treat `hardwareId` as a human-readable name. Discovery resolves the
 current station address for every reply, including DHCP changes. UDP and the
@@ -93,7 +93,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "grow-01",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.1.6",
+  "firmwareVersion": "3.2.0",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -182,24 +182,25 @@ sensor task can leave HTTP working; increasing sample age reveals that state.
 5. After consecutive HTTP failures, rediscover and retry with capped delays
    such as 2, 4, 8 and 15 seconds. Resume normal polling after success. Don't
    scan all `192.168.*` IPs or broadcast on every sensor poll.
-6. If local access is unavailable, use the existing authenticated Firestore
-   transport. Mark stale cached readings explicitly when neither transport is
-   fresh. The app must never send a local sensor value back to overwrite the
-   device's Firestore document.
+6. If local access to a paired device is unavailable, use its authenticated
+   Firestore transport. Mark stale cached readings explicitly when neither
+   transport is fresh. Treat the backend as the writer of the cloud snapshot.
 
 The default firmware read cadence is **2 seconds**, dashboard push cadence
 **1 second**, and cloud cadence **10 seconds**. Saved settings override these
 defaults. Settings about sensors can require reboot and will appear in the
 published snapshot after the next completed cycle.
 
-Firestore uses the configured collection (default `devices`) and the same
-`deviceId`. Every canonical `/status` field is written atomically, plus the
-existing `status: "Online"` and genuine server timestamp `lastUpdated`.
-The REST typed wrappers disappear when read through a Firestore SDK. Existing
-sensor field names and null behavior are preserved.
+Paired boards send signed telemetry to the HyGrow backend using their
+Firebase Auth device identity. The backend writes the canonical latest
+snapshot to `devices/{deviceId}` with the current ownership generation and
+its receipt timestamp in `lastUpdated`. The backend also stores measured
+samples for the crop cycle that was active at capture time. Unpaired boards
+provide local readings only.
 
-Cloud `sampleAgeMs` and `uptime_s` are values at **upload**, not at app read time.
-Use `lastUpdated` for remote reachability; for sample age, add elapsed time
+Cloud `sampleAgeMs` is the sample age at backend receipt. The
+`sampledUptimeMs` field is the device uptime at capture. Use `lastUpdated`
+for remote reachability. For sample age, add elapsed time
 since `lastUpdated` to the stored `sampleAgeMs`. "Online" is the last upload's
 state and cannot prove the board is still online now. Sensor status/provenance
 metadata is additive; check your existing device document rules permit the
@@ -244,18 +245,13 @@ settings and commands retain their existing WebSocket login boundary.
 
 - A short critical section publishes/copies a completed snapshot across cores;
   hardware reads and JSON generation happen outside that lock.
-- Periodic Firebase uploads and manual connection tests run on one dedicated,
-  notification-driven worker. The network loop and AsyncTCP callbacks perform
-  no cloud requests. Queued periodic requests coalesce; no sensor history
-  accumulates during an outage.
-- Firebase tokens are cached. Credential changes are copied atomically and
-  invalidate the worker's cache. Old failures cannot disable newly saved
-  settings; results of manual tests that outlive settings changes are rejected.
-- Transient failures preserve the Firebase-enabled preference and use a
-  5, 10, 20, 40, then 60-second capped retry backoff, subject to configured
-  upload cadence. Successful uploads reset it. Five consecutive permanent
-  configuration/permission failures can still disable uploads and persist that
-  decision. Outage retries do not write NVS.
+- Pairing and paired telemetry use a separate cloud worker. The local
+  dashboard and LAN status continue responding during cloud requests.
+- The board refreshes its Firebase Auth device token for the backend.
+  Enrolled devices can buffer up to 24 hours of measured samples for
+  backfill after a network outage.
+- Web Doctor reports pairing and upload status under **Cloud telemetry**.
+  The **Upload sensor readings** preference controls paired uploads.
 - Discovery uses the core's asynchronous UDP implementation, bounded requests,
   same-subnet source checks and a response budget. The wildcard listener resolves
   the receiving interface afresh and retries a failed initial bind every 5s.
@@ -275,10 +271,9 @@ pio run -e esp32-s3-n16r8
 ```
 
 The host checks execute production C++ with ESP32/network primitives simulated.
-They cover completed snapshot publication, JSON/cloud parity, nulls and demo
-flags, request validation, rate limits, HTTP/cache/CORS, STA/AP/DHCP replies,
-cloud worker coalescing, token reuse, outage recovery, configuration races,
-permanent-error disable and asynchronous manual-test acknowledgements.
+They cover completed snapshot publication, nulls and demo flags, request
+validation, rate limits, HTTP/cache/CORS, STA/AP/DHCP replies, and the
+separation of local networking from the paired cloud worker.
 
 Firmware and the LittleFS dashboard carry matching version metadata. Upload
 both to install a complete release, and regenerate gzip files with
@@ -286,8 +281,9 @@ both to install a complete release, and regenerate gzip files with
 `tools/test-dashboard-browser.js` adds real DOM/browser regressions against a
 local static server with mocked device traffic; it requires Playwright.
 The host checks use simulated inputs. Verify radio behavior, sensor accuracy,
-Firestore rules and device performance on the target setup. Cloud requests verify hostname/certificate chains against Google Trust
-Services R1/R3/R4 roots and wait for network time before sending credentials.
+Firestore rules and device performance on the target setup. Cloud requests
+verify TLS certificate chains and wait for network time before sending
+credentials. Firebase Auth uses the Google Trust Services R1/R3/R4 roots.
 SNTP is nonblocking; unavailable time or a rejected certificate keeps cloud
 uploads offline while local telemetry continues. Trust roots require maintenance
 before expiry/rotation. Physical TLS and WAN recovery still need hardware tests.
@@ -301,7 +297,7 @@ python tools/probe-local-device.py --ip 192.168.0.42
 ```
 
 On hardware, verify: router WAN disconnected while LAN remains available;
-Firebase disabled and enabled; recovery after WAN returns; AP-only and AP+STA;
+paired uploads disabled and enabled; recovery after WAN returns; AP-only and AP+STA;
 changed DHCP lease; two boards answering; sensor disconnect/null/demo behavior;
 phone permission denial; and status/dashboard responsiveness during cloud
 timeouts. Check free heap and task stack high-water marks during that soak test.

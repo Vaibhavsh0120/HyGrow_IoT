@@ -22,48 +22,27 @@
 // strictly better than a runtime halt: no board ever gets flashed with
 // credentials it doesn't have, and the missing file is caught in seconds on
 // a dev machine instead of after a trip out to the hardware.
-//
-// This used to be __has_include-guarded with a full set of safe empty-string
-// FALLBACK_* defaults defined right below when the file was absent — meaning
-// a clone with no secrets.h at all would compile and boot completely
-// normally into "Unconfigured" (blank WiFi/Firebase, no admin password).
-// That's exactly the inconsistency being removed: every credential now has
-// exactly one source (secrets.h), never two (secrets.h with a config.h
-// fallback underneath it), so there is never a question of which one a
-// given boot actually got its value from.
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
 #error "secrets.h is missing. Copy example.secrets.h to secrets.h and set the required board configuration."
 #endif
 
-// Every FALLBACK_* macro below MUST already be defined by secrets.h — none
-// of them get a silent default here. A single #ifndef will name exactly
-// which one is missing (and fail the build) instead of every one of them
-// quietly resolving to "" the way a config.h-side fallback used to.
-#ifndef FALLBACK_WIFI_SSID
-#error "secrets.h is missing FALLBACK_WIFI_SSID — see example.secrets.h."
+// Enrolled builds require all three settings. Legacy builds define them as empty.
+#ifndef HYGROW_SETUP_DEVICE_ID
+#error "secrets.h is missing HYGROW_SETUP_DEVICE_ID — see example.secrets.h."
 #endif
-#ifndef FALLBACK_WIFI_PASS
-#error "secrets.h is missing FALLBACK_WIFI_PASS — see example.secrets.h."
+#ifndef HYGROW_SETUP_BOOTSTRAP_KEY_HEX
+#error "secrets.h is missing HYGROW_SETUP_BOOTSTRAP_KEY_HEX — see example.secrets.h."
+#endif
+#ifndef HYGROW_SETUP_API_URL
+#error "secrets.h is missing HYGROW_SETUP_API_URL — see example.secrets.h."
 #endif
 #ifndef FALLBACK_ADMIN_PASS
 #error "secrets.h is missing FALLBACK_ADMIN_PASS — see example.secrets.h. Set it to \"\" explicitly if you want the device to boot Unconfigured (Set Password modal) rather than omitting it."
 #endif
 #ifndef FALLBACK_FIREBASE_API_KEY
-#error "secrets.h is missing FALLBACK_FIREBASE_API_KEY — see example.secrets.h."
-#endif
-#ifndef FALLBACK_FIREBASE_PROJECT_ID
-#error "secrets.h is missing FALLBACK_FIREBASE_PROJECT_ID — see example.secrets.h."
-#endif
-#ifndef FALLBACK_FIREBASE_USER_EMAIL
-#error "secrets.h is missing FALLBACK_FIREBASE_USER_EMAIL — see example.secrets.h."
-#endif
-#ifndef FALLBACK_FIREBASE_USER_PASSWORD
-#error "secrets.h is missing FALLBACK_FIREBASE_USER_PASSWORD — see example.secrets.h."
-#endif
-#ifndef FALLBACK_FIRESTORE_COLLECTION
-#error "secrets.h is missing FALLBACK_FIRESTORE_COLLECTION — see example.secrets.h."
+#error "secrets.h is missing FALLBACK_FIREBASE_API_KEY for paired device authentication — see example.secrets.h."
 #endif
 #ifndef FALLBACK_DEVICE_ID
 #error "secrets.h is missing FALLBACK_DEVICE_ID — see example.secrets.h."
@@ -74,25 +53,14 @@
 
 // ---------- Identity & cloud ----------
 #define DEFAULT_DEVICE_ID FALLBACK_DEVICE_ID                     // [NVS] dev_id
-#define DEFAULT_FIRESTORE_COLLECTION FALLBACK_FIRESTORE_COLLECTION // [NVS] fb_col
 #define DEFAULT_ADMIN_PASS FALLBACK_ADMIN_PASS                   // [NVS] admin_pass (auth namespace) — "" = unconfigured
 #define SERIAL_BAUD_RATE 115200                                  // compile-time only
-
-// ---------- Wi-Fi ----------
-#define DEFAULT_STA_TIMEOUT_MS 15000                       // compile-time
-#define DEFAULT_WIFI_SSID FALLBACK_WIFI_SSID               // [NVS] wifi_ssid
-#define DEFAULT_WIFI_PASS FALLBACK_WIFI_PASS               // [NVS] wifi_pass
-#define DEFAULT_FB_API_KEY FALLBACK_FIREBASE_API_KEY       // [NVS] fb_api
-#define DEFAULT_FB_PROJECT FALLBACK_FIREBASE_PROJECT_ID    // [NVS] fb_proj
-#define DEFAULT_FB_EMAIL FALLBACK_FIREBASE_USER_EMAIL      // [NVS] fb_email
-#define DEFAULT_FB_PASS FALLBACK_FIREBASE_USER_PASSWORD    // [NVS] fb_pass
-#define DEFAULT_FB_COLLECTION DEFAULT_FIRESTORE_COLLECTION // [NVS] fb_col
 
 // ---------- Timing (all in ms) ----------
 #define DEFAULT_INTERVAL_READ_MS 2000   // [NVS] int_read  — sensor sampling
 #define DEFAULT_INTERVAL_WS_MS 1000     // [NVS] int_ws    — WS data push
 #define DEFAULT_INTERVAL_VITALS_MS 1000 // [NVS] int_vit   — vitals push (ConfigState.interval_vitals_ms)
-#define DEFAULT_INTERVAL_FB_MS 10000    // [NVS] int_fb    — Firestore patch
+#define DEFAULT_INTERVAL_CLOUD_MS 10000 // [NVS] int_fb — paired API worker wake interval
 
 // ---------- Pin assignments (ESP32-S3 N16R8) ----------
 // [NVS] pin_*  — changes take effect after reboot.
@@ -156,13 +124,12 @@ enum SensorID
     S_DHT = 3,
     S_PH = 4,
     S_WTEMP = 5,
-    S_COUNT = 6,
-    S_FIREBASE = 99 // pseudo-id used only for LED error signalling
+    S_COUNT = 6
 };
 
 // ---------- Feature flags ----------
 #define DEFAULT_DEMO_MODE FALLBACK_DEMO_MODE // [NVS] demo — see secrets.h
-#define DEFAULT_FIREBASE_ENABLED true         // [NVS] fb_en
+#define DEFAULT_CLOUD_ENABLED true            // [NVS] fb_en
 
 // ---------- Demo mode pin sentinel ----------
 // A sentinel GPIO number, never a real pin, assigned to every sensor's pin

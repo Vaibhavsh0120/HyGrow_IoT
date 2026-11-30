@@ -13,21 +13,18 @@
 //   auth.cpp              — single-owner login: s_authedClients tracking,
 //                           sendAuthStatus(), handleAuthCommand(),
 //                           handleLogoutCommand(), handleChangePasswordCommand()
-//   firebase.cpp           — Firestore token exchange + firebaseUploadCycle()
+//   cloud_worker.cpp       — worker for device enrollment and telemetry uploads
 //   websocket.cpp          — wsTextAllAuthed(), onWsEvent(),
 //                           handleWebSocketMessage() (the top-level frame
 //                           parser/router)
 //   command_handlers.cpp   — sendCmdAck(), pin validation helpers, and
 //                           handleDeviceCommand() (every command branch that
 //                           isn't "auth"/"change_password": save_wifi,
-//                           save_firebase, save_pins, calibrate_ph,
+//                           save_pins, calibrate_ph,
 //                           calibrate_tds, save_features,
-//                           save_sensor_enabled, save_intervals, test_firebase,
+//                           save_sensor_enabled, save_intervals, test_cloud,
 //                           reset_sensor_pin, factory_reset, reboot,
 //                           request_vitals)
-//
-// Purely a structural split — no functionality changed from the original
-// single-file implementation.
 // ----------------------------------------------------------------------------
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
@@ -58,47 +55,10 @@ void handleAuthCommand(AsyncWebSocketClient *client, JsonDocument &doc);
 void handleLogoutCommand(AsyncWebSocketClient *client, JsonDocument &doc);
 void handleChangePasswordCommand(AsyncWebSocketClient *client, JsonDocument &doc);
 
-// ---------- firebase.cpp ----------
+// ---------- cloud_worker.cpp ----------
 // The network task only schedules; the dedicated worker owns TLS/uploads.
-void firebaseStartWorker();
-void firebaseRequestUpload();
-void firebaseRequestSetupWork();
-bool firebaseRequestTest(uint32_t clientId);
-bool firebaseRequestPairing(uint32_t clientId, const char *action, const char *argument);
-bool firebaseValidDeviceName(const char *name);
-String firebaseSavedPassword();
-String firebaseAutomaticEmail();
-String firebaseLastUpdated();
-void firebaseNetworkLoop(); // deliver completed manual-test acknowledgement
-void firebaseSetEnabled(bool enabled);
-struct FirebaseStatus
-{
-    bool ready;
-    uint32_t lastOkMs;
-    char lastError[64];
-};
-FirebaseStatus firebaseReadStatus();
-// One Firestore commit with the latest completed sensor snapshot, worker only.
-void firebaseUploadCycle();
-// Save credentials atomically with respect to worker/test configuration copies.
-void firebaseApplySettings(const char *api, const char *project, const char *email,
-                           const char *password, const char *collection);
-// Clears the cached Identity Toolkit ID token so the next upload cycle signs
-// in fresh. Call this any time fb_email/fb_pass/fb_project/fb_api_key change
-// — see save_firebase in command_handlers.cpp.
-void firebaseInvalidateToken();
-// On-demand connectivity check for the Settings > Cloud Provisioning "Test
-// Connection" button (test_firebase command, command_handlers.cpp). Signs in
-// fresh (never reuses firebaseUploadCycle()'s cached token) and does a real
-// Firestore GET against the configured project. Returns true/false; on
-// false, errorOut is filled with a human-readable reason.
-bool firebaseTestConnection(String &errorOut);
-// Resets the consecutive-upload-failure counter that can auto-disable
-// currentConfig.firebase_enabled (see FIREBASE_MAX_CONSECUTIVE_FAILURES in
-// firebase.cpp). Call whenever the user explicitly re-enables Firebase
-// Upload (save_features, command_handlers.cpp) — an explicit "try again"
-// deserves a fresh set of attempts, not an immediate re-disable.
-void firebaseResetFailureCount();
+void startCloudWorker();
+void requestCloudWork();
 
 // ---------- command_handlers.cpp ----------
 // Sends a per-command acknowledgement directly to the requesting client only
@@ -107,8 +67,8 @@ void firebaseResetFailureCount();
 // depends on.
 void sendCmdAck(AsyncWebSocketClient *client, const String &cmd, bool ok, const String &error = "", bool rebootRequired = false);
 // Every command other than "auth"/"change_password" — save_wifi,
-// save_firebase, save_pins, calibrate_ph, calibrate_tds, save_features,
-// save_sensor_enabled, save_intervals, reset_sensor_pin, test_firebase, factory_reset,
+// save_pins, calibrate_ph, calibrate_tds, save_features, save_sensor_enabled,
+// save_intervals, reset_sensor_pin, test_cloud, factory_reset,
 // reboot, request_vitals. Only ever called once the client has passed auth
 // (see the gate in handleWebSocketMessage(), websocket.cpp).
 void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDocument &doc);

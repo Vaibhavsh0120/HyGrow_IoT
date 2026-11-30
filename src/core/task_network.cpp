@@ -2,15 +2,14 @@
 // task_network.cpp — network task lifecycle + telemetry broadcast.
 // ----------------------------------------------------------------------------
 // This file used to be 1000+ lines and contained EVERYTHING network-related:
-// auth, Firebase upload, the WebSocket event/command dispatcher, and every
+// auth, cloud upload, the WebSocket event/command dispatcher, and every
 // individual command handler. It's now split into (see
 // task_network_internal.h for the full map):
 //   task_network.cpp     — this file: task lifecycle + broadcast*() senders
 //   auth.cpp              — single-owner login
-//   firebase.cpp           — Firestore token exchange + upload cycle
+//   cloud_worker.cpp       — device enrollment and telemetry upload worker
 //   websocket.cpp          — AsyncWebSocket event/message dispatcher
 //   command_handlers.cpp   — every "command" branch + pin validation
-// Purely a structural split — no functionality changed.
 // ----------------------------------------------------------------------------
 #include "task_network.h"
 #include "task_network_internal.h"
@@ -28,7 +27,7 @@ AsyncWebSocket ws("/ws");
 
 unsigned long lastVitalsTime = 0;
 unsigned long lastDataTime = 0;
-unsigned long lastFirebaseTime = 0;
+static unsigned long lastCloudTime = 0;
 
 // Public entry point declared in task_network.h — see the comment there for
 // why this thin wrapper exists instead of exposing wsTextAllAuthed() (defined
@@ -77,7 +76,7 @@ void initNetworkTask()
 
     // 5. Start Server
     server.begin();
-    firebaseStartWorker();
+    startCloudWorker();
 }
 
 void networkTaskLoop()
@@ -85,7 +84,6 @@ void networkTaskLoop()
     ws.cleanupClients();
     pairingNetworkLoop();
     localNetworkLoop();
-    firebaseNetworkLoop();
 
     unsigned long currentMillis = millis();
     static IPAddress lastAddress;
@@ -113,10 +111,11 @@ void networkTaskLoop()
 
     // Schedule one latest-state upload. TLS/HTTP runs on its own worker so
     // slow internet cannot stop local dashboard pushes or socket upkeep.
-    if (currentMillis - lastFirebaseTime >= currentConfig.interval_fb_ms)
+    if (pairingEnabled() && currentConfig.cloud_enabled &&
+        currentMillis - lastCloudTime >= currentConfig.interval_cloud_ms)
     {
-        lastFirebaseTime = currentMillis;
-        firebaseRequestUpload();
+        lastCloudTime = currentMillis;
+        requestCloudWork();
     }
 }
 
@@ -135,15 +134,11 @@ void broadcastVitals()
     doc["uptime"] = millis() / 1000;
     doc["wifi_status"] = pairingNetworkStatus();
 
-    // firebase_ready now reflects the outcome of the most recent real upload
-    // attempt (see firebaseUploadCycle()), not just "Wi-Fi up + key present" —
-    // that old proxy reported "ready" even though no upload had ever been
-    // attempted. If the feature is off, report false rather than a stale
-    // last-known state.
-    const auto firebase = firebaseReadStatus();
-    doc["firebase_ready"] = pairingEnabled() ? pairingCloudReady() : firebase.ready;
-    doc["firebase_last_ok_ms"] = pairingEnabled() ? pairingCloudLastOk() : firebase.lastOkMs;
-    doc["firebase_last_error"] = firebase.lastError;
+    const char *cloudError = pairingCloudLastError();
+    doc["cloud_paired"] = pairingHasOwner();
+    doc["cloud_ready"] = !cloudError[0];
+    doc["cloud_last_ok_ms"] = pairingCloudLastOk();
+    doc["cloud_last_error"] = cloudError;
 
     String payload;
     serializeJson(doc, payload);
@@ -158,12 +153,8 @@ void broadcastConfig()
     JsonDocument doc;
     doc["type"] = "config";
     doc["wifi_ssid"] = currentConfig.wifi_ssid;
-    doc["fb_api"] = currentConfig.fb_api_key;
-    doc["fb_proj"] = currentConfig.fb_project;
-    doc["fb_email"] = currentConfig.fb_email;
-    if (!pairingEnabled()) doc["fb_auto_email"] = firebaseAutomaticEmail();
     doc["app_provisioned"] = pairingEnabled();
-    doc["fb_col"] = currentConfig.fb_collection;
+    doc["cloud_paired"] = pairingHasOwner();
     doc["dev_id"] = pairingDeviceId();
     doc["ph_off"] = currentConfig.ph_offset;
     doc["ph_slope"] = currentConfig.ph_slope;
@@ -174,14 +165,13 @@ void broadcastConfig()
 
     // Feature flags — no reboot required for either of these.
     doc["demo"] = currentConfig.demo_mode;
-    doc["fb_en"] = currentConfig.firebase_enabled;
+    doc["cloud_en"] = pairingEnabled() && currentConfig.cloud_enabled;
 
-    // Timing intervals (Part 5.8) — all three are already fully wired into
-    // the firmware; this just exposes them for a "Timing" Settings card.
+    // Timing intervals used by the Web Doctor Settings card.
     doc["int_read"] = currentConfig.interval_read_ms;
     doc["int_ws"] = currentConfig.interval_ws_ms;
     doc["int_vit"] = currentConfig.interval_vitals_ms;
-    doc["int_fb"] = currentConfig.interval_fb_ms;
+    doc["int_cloud"] = currentConfig.interval_cloud_ms;
 
     // Per-sensor enabled state. Order matches the SensorID enum in config.h
     // (S_WL, S_LIGHT, S_TDS, S_DHT, S_PH, S_WTEMP) — NOT the pin-array order

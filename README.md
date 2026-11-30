@@ -11,12 +11,13 @@ device testing.
 
 HyGrow IoT is ESP32-S3 firmware for six hydroponic sensors. The board hosts
 its own web dashboard, so you can view readings and change settings on a
-local connection. Internet access is only needed for optional Firestore
-uploads.
+local connection. Pairing and optional uploads to the HyGrow backend require
+internet access.
 
-Apps can discover the board on the local network over UDP **39400**, then
-read the latest sensor JSON at **`http://<device-ip>/status`**. This works on
-Wi-Fi even when the router has no internet. See the
+An unenrolled board supports UDP discovery on port **39400** and read-only
+sensor JSON at **`http://<device-ip>/status`**. A paired board uses Bonjour and
+an encrypted status exchange with the mobile app. Both local transports work
+on Wi-Fi even when the router has no internet. See the
 [app developer integration handoff](docs/APP_LOCAL_TELEMETRY_HANDOFF.md) for
 the discovery messages, JSON fields and mobile permissions.
 
@@ -44,19 +45,22 @@ flowchart LR
 
     Sensors --> Sampling
     Network <-->|Authenticated dashboard WebSocket| Browser["Browser: local dashboard"]
-    Network -->|Read-only GET /status| Client["LAN client: configured device address"]
-    Discovery["Discovery client"] <-->|UDP port 39400| Network
-    Network -->|Optional telemetry uploads| Cloud["Firebase / Firestore"]
+    Network -->|Read-only GET /status| Client["LAN client for unenrolled boards"]
+    Discovery["Discovery client"] <-->|UDP port 39400 for unenrolled boards| Network
+    Network <-->|Encrypted LAN status| App["HyGrow mobile app for paired boards"]
+    Network -->|Paired telemetry uploads| API["HyGrow backend"]
+    API -->|Latest readings and crop history| Cloud["Firestore"]
 ```
 
 The sensor task produces readings independently of network work. Local HTTP,
 WebSocket telemetry, and cloud uploads share the same measurement snapshot.
 Settings persist in NVS; the dashboard files live in LittleFS. The local dashboard
-and LAN telemetry work without internet; cloud uploads require configured access.
+and LAN telemetry work without internet. Cloud uploads require an enrolled,
+paired board.
 
 Demo Mode supplies labelled simulated readings for setup. Sensor health and sample
 freshness remain separate from network reachability. The firmware provides UDP
-discovery, while the current HyGrow app uses a configured `/status` URL.
+discovery for unenrolled boards and private LAN telemetry for paired boards.
 Physical pump control and irrigation automation are not implemented.
 
 ## What you need
@@ -127,7 +131,7 @@ for the board details.
    and the Firebase project's public API key. The backend enrollment must
    contain the same device and hardware IDs plus the bootstrap key. Keep
    real `secrets.h` files and enrolled firmware binaries private. An empty
-   admin password starts password setup in the local dashboard.
+   admin password uses the default pairing password on an enrolled board.
 2. Build the firmware with PlatformIO:
 
    ```powershell
@@ -149,8 +153,10 @@ for the board details.
    ```
 
 5. Sign in to the HyGrow mobile app, open **Settings → Devices**, and select
-   the board from **Add device**. The board blinks when selected. Choose a
-   2.4 GHz Wi-Fi network and enter its password. First setup requires
+   the board from **Add device**. The board blinks when selected. Enter its Web
+   Doctor password, then choose a 2.4 GHz Wi-Fi network and enter its password.
+   Fresh and ownership-reset boards wait for these details over Bluetooth.
+   First setup requires
    internet to confirm the owner and issue the board's own Firebase identity.
    The embedded dashboard is available on the joined network at
    `http://HyGrow-XXXX.local/` or the address printed on the serial console.
@@ -277,17 +283,23 @@ and on-board ownership and restore the Web Doctor password to `hygrowadmin`.
 The device UID, pins and calibration are preserved. The next successful
 online claim rotates the cloud ownership and credentials.
 
-On a legacy, unenrolled board, leave Wi-Fi and Firebase password fields blank
-in Settings to retain the saved values. Changing the dashboard admin password
+On an unenrolled board, leave the Wi-Fi password field blank in Settings to
+retain the saved value. Changing the dashboard admin password
 requires the current password. Config frames and boot logs omit secrets.
 
-## Cloud upload (optional)
+## Paired cloud telemetry
 
-Cloud connections verify Google TLS certificate chains. The cloud worker starts
+After pairing, use **Web Doctor → Settings → Cloud telemetry** to control
+**Upload sensor readings**. Unpaired boards keep readings local. The board
+authenticates with its Firebase device credential and sends signed telemetry
+to the HyGrow API.
+
+Cloud connections verify TLS certificate chains. The cloud worker starts
 network time synchronization and waits for a valid clock without blocking the
-local dashboard. Networks that block SNTP can therefore prevent cloud uploads;
-local telemetry remains available. Public trust anchors live in
-`src/core/firebase_tls.h` and need updating before CA rotation or June 2036.
+local dashboard. Networks that block SNTP can prevent cloud uploads, while
+local telemetry remains available. Firebase Auth trust anchors live in
+`src/core/firebase_tls.h`. Use `HYGROW_SETUP_ROOT_CA` if the API uses a
+different CA.
 
 An enrolled device buffers up to 24 hours of measured readings during an
 outage. After a cold start, it uses uptime to record samples until its clock
@@ -295,32 +307,13 @@ synchronizes. History from that boot can then backfill with the original
 capture times. If the device restarts again before synchronizing, those
 untimed samples cannot be dated and will be skipped.
 
-A legacy device can update one Firestore document at `devices/{firebaseUid}` by
-default. You can change the collection in Cloud Provisioning. The document
-holds current readings and status, **not** a reading history. A disabled or
-failed sensor sends `null` for its reading; it does not make the whole device
-offline. `uptime_s` is measured in seconds since the current boot.
-
-1. Create a Firebase project and enable Firestore.
-2. Enable Email/Password sign-in. For a new board, leave the Firebase Email
-   field blank to create a persistent device account automatically.
-3. Enroll the device account under the project’s Firestore authorization rules.
-4. In **Settings → Cloud Provisioning**, enter the Project ID, Web API Key,
-   email, password, and collection. Save, then use **Test Connection**.
-5. Enable **Firebase Upload** in the same card and save it. The default upload
-   interval is 10 seconds; you can change it in Settings.
-
-The device cannot write an “Offline” update after it loses power or network
-access. A separate reader must compare `lastUpdated` against the current
-time to detect stale devices. A failed sensor does not mean the whole device
-is offline.
+The app uses the latest backend receipt time to detect stale devices. A failed
+sensor produces a null reading and its own health status.
 
 Local status, dashboard updates and cloud uploads use the same completed
 sensor sample. Cloud requests run on a separate worker so internet timeouts
-do not hold up local updates. Internet outages keep the Firebase toggle on
-and retry with a capped backoff; repeated permanent credentials/permission
-errors can still turn it off. Firestore also receives sample freshness and
-per-sensor demo/health metadata alongside the existing reading fields.
+do not hold up local updates. The dashboard shows upload availability and
+identity or connection errors separately from local connectivity.
 
 ### Device name and pairing
 
@@ -331,7 +324,7 @@ procedure, see the [backend enrollment guide](https://github.com/Keys-3/HyGrow_S
 On first boot, an unowned board advertises as `HyGrow-XXXX` over Bluetooth.
 In the Android or iOS app, open **Settings → Devices** to pair, enter its
 Web Doctor password, and supply the 2.4 GHz Wi-Fi details. First pairing
-requires internet so the backend can assign its sole owner and issue a
+requires internet so the backend can confirm the owner and issue a
 Firebase credential for the board's permanent UID. Rename the board from
 the app without changing its Device ID or Firebase UID.
 
@@ -339,35 +332,26 @@ The paired board sends signed readings to the Express API. The API checks
 the board's identity and ownership, writes the latest reading to Firestore
 at `devices/{deviceId}`, and stores measured history for an active crop.
 The app subscribes to the latest reading in Firestore and requests crop
-history through Express. Legacy, unenrolled builds can upload directly to
-Firestore under their Firebase UID.
+history through Express.
 
 ### Telemetry layout
 
 ```text
-devices/{deviceId} (paired) or devices/{firebaseUid} (legacy)
-  name              Device Name
-  status            Connection status
-  lastUpdated       Firestore server time of the latest upload
-  device            hardwareId, firmwareVersion
-  sample            bootId, sequence, sampledUptimeMs, ageMs, readIntervalMs
-  sensors
-    dht             state, simulated, temperatureC, humidityPercent, vpdKpa
-    tds             state, simulated, ppm, usesFallbackWaterTemperature
-    ph              state, simulated, value, voltageMv
-    light           state, simulated, lux
-    waterTemperature state, simulated, temperatureC
-    waterLevel      state, simulated, percent
+devices/{deviceId}
+  lastUpdated      Backend receipt timestamp
+  ownershipEpoch   Device ownership generation
+  deviceId, hardwareId, firmwareVersion
+  bootId, sampleSequence, sampledUptimeMs, sampleAgeMs, readIntervalMs
+  sensorStatus     Per-sensor enabled, state and simulated flags
+  temp_c, humidity, vpd_kpa, ph_val, tds_ppm, lux, water_temp_c, wl_percent
 ```
 
-The firmware fills missing telemetry fields and refreshes its sensor maps
-with each sample. Unavailable readings are `null`. LAN `GET /status` uses the
-same JSON layout. Its `lastUpdated` is an ISO timestamp from the latest
-confirmed Firebase upload, or `null` if none is known. LAN sample timing
-continues updating whenever the board can read its sensors.
+The firmware refreshes its sensor maps with each sample. Unavailable readings
+are `null`. The local status schema reports sample timing from the board and
+uses `null` for the cloud receipt timestamp.
 
-Deploy the matching Firestore rules and app reader before flashing this
-firmware.
+Deploy the matching backend, Firestore rules, and app reader before flashing
+this firmware for cloud use.
 
 ## Recovery and troubleshooting
 

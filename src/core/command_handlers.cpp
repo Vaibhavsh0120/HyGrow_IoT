@@ -9,20 +9,15 @@
 //     behind the client-side check in Settings (app.js) — the real boundary,
 //     since a hand-crafted WS message can skip the browser entirely
 //   - handleDeviceCommand(): every command name other than "auth"/
-//     "change_password" (those live in auth.cpp) — save_wifi, save_firebase,
+//     "change_password" (those live in auth.cpp) — save_wifi,
 //     save_pins, calibrate_ph, calibrate_tds, save_features, save_sensor_demo,
-//     save_sensor_enabled, save_intervals, reset_sensor_pin, test_firebase, factory_reset,
+//     save_sensor_enabled, save_intervals, reset_sensor_pin, test_cloud, factory_reset,
 //     reboot, request_vitals
 //
 // Structural split from the original file, PLUS new input validation that
 // didn't exist before:
 //   - save_wifi rejects an empty SSID (a device can't usefully "connect" to
-//     no network — this used to silently save "" and only surface as a
-//     confusing SoftAP fallback ~15s after the next reboot).
-//   - save_firebase rejects a Project ID containing anything other than
-//     lowercase letters, digits, and hyphens (Firebase's own project ID
-//     rules), so a typo'd/garbage ID fails fast in the Settings form instead
-//     of failing silently on every future Firestore PATCH.
+//     no network).
 //   - calibrate_tds rejects a target ppm outside a realistic range for this
 //     sensor/board (0–10000 ppm covers tap water through concentrated
 //     hydroponic nutrient solution and standard TDS calibration fluids;
@@ -128,29 +123,6 @@ static String validatePinSet(PinCheckEntry entries[], int count)
 // Form-input validation (new)
 // ----------------------------------------------------------------------------
 
-// Firebase/Firestore project IDs are always lowercase letters, digits, and
-// hyphens, 6-30 characters, and can't start/end with a hyphen (Google's own
-// project ID rules). Rejecting anything else here fails fast in the
-// Settings form instead of failing silently on every future Firestore PATCH
-// (firebaseUploadCycle(), firebase.cpp) with an opaque HTTP error.
-static bool isValidFirebaseProjectId(const String &projectId)
-{
-    int len = projectId.length();
-    if (len < 6 || len > 30)
-        return false;
-    if (projectId.charAt(0) == '-' || projectId.charAt(len - 1) == '-')
-        return false;
-
-    for (int i = 0; i < len; i++)
-    {
-        char c = projectId.charAt(i);
-        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
-        if (!ok)
-            return false;
-    }
-    return true;
-}
-
 // Realistic bounds for a TDS calibration-fluid target: 0 ppm (pure/deionized
 // water) through 10000 ppm comfortably covers tap water, standard TDS
 // calibration solutions (typically 342/707/1382/1500 ppm scale, or up to
@@ -189,8 +161,8 @@ static bool isRealisticPhCalibration(float offset, float slope)
 }
 
 // Every command name other than "auth"/"change_password" (those live in
-// auth.cpp) — save_wifi, save_firebase, save_pins, calibrate_ph,
-// calibrate_tds, save_features, save_sensor_enabled, save_intervals, test_firebase,
+// auth.cpp) — save_wifi, save_pins, calibrate_ph, calibrate_tds,
+// save_features, save_sensor_enabled, save_intervals, test_cloud,
 // reset_sensor_pin, factory_reset, reboot, request_vitals. Only ever called
 // once the client has passed auth (see the gate in handleWebSocketMessage(),
 // websocket.cpp).
@@ -204,7 +176,6 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         JsonDocument reply;
         if (field == "wifi" && !pairingEnabled()) reply["password"] = currentConfig.wifi_pass;
         else if (field == "admin") reply["password"] = auth_read_password();
-        else if (field == "firebase") reply["password"] = firebaseSavedPassword();
         else
         {
             sendCmdAck(client, cmd, false, "Unknown password field.");
@@ -241,60 +212,6 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         }
         broadcastConfig();
         webLog(0, LOG_INFO, "Wi-Fi settings saved. Reboot to apply.");
-        sendCmdAck(client, cmd, true);
-    }
-    else if (cmd == "pairing")
-    {
-        if (pairingEnabled())
-        {
-            sendCmdAck(client, cmd, false, "Manage device pairing in the HyGrow app.");
-            return;
-        }
-        const JsonVariantConst argument = doc["argument"];
-        const char *value = argument | "";
-        if ((!argument.isNull() && argument.as<JsonString>().size() != strlen(value)) ||
-            !firebaseRequestPairing(client->id(), doc["action"] | "", value))
-            sendCmdAck(client, cmd, false, "Pairing request unavailable. Check the request and try again.");
-    }
-    else if (cmd == "save_firebase")
-    {
-        if (pairingEnabled())
-        {
-            sendCmdAck(client, cmd, false, "This board receives its cloud identity from HyGrow pairing.");
-            return;
-        }
-        String projectId = doc["proj"] | "";
-        // Only validate a non-empty project ID — an empty one is how a user
-        // clears/disables Firebase provisioning, which stays allowed (the
-        // upload cycle already no-ops on an empty fb_project, see
-        // firebaseUploadCycle() in firebase.cpp).
-        if (projectId.length() > 0 && !isValidFirebaseProjectId(projectId))
-        {
-            webLog(0, LOG_ERR, "save_firebase rejected: invalid Project ID '" + projectId + "'.");
-            sendCmdAck(client, cmd, false, "Invalid Firebase Project ID. Use 6-30 lowercase letters, digits, or hyphens.");
-            return;
-        }
-
-        // Same "empty = leave unchanged" rule as save_wifi's Wi-Fi password,
-        // and for the identical reason: this field is never re-populated
-        // from the device (see broadcastConfig()/updateConfigForm() in
-        // app.js), so it always looks empty. Without this guard, saving
-        // Project ID/API Key/Email/Collection while the password field sits
-        // at its default empty state silently erased the saved Firebase
-        // account password on every such save.
-        bool changingFbPass = doc["pass"].is<const char *>() && String((const char *)doc["pass"]).length() > 0;
-
-        firebaseApplySettings(doc["api"] | "", projectId.c_str(), doc["email"] | "",
-                              changingFbPass ? doc["pass"].as<const char *>() : nullptr,
-                              doc["col"] | "");
-        if (!state_save())
-        {
-            webLog(0, LOG_ERR, "save_firebase: state_save() failed — settings may not be fully persisted.");
-            sendCmdAck(client, cmd, false, "Failed to save. Device storage may be full or corrupted.");
-            return;
-        }
-        broadcastConfig();
-        webLog(0, LOG_INFO, "Firebase config updated.");
         sendCmdAck(client, cmd, true);
     }
     else if (cmd == "save_pins")
@@ -475,28 +392,11 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         // Any field the client omits leaves that flag unchanged — same
         // "omit-to-leave-unchanged" pattern used by save_pins.
         //
-        // firebase_enabled is still checked live, every cycle — no reboot
-        // needed for that one. demo_mode is different: flipping it now also
-        // swaps every sensor's pin field between its real GPIO and
-        // DEMO_MODE_PIN (config.h), and pin changes only take effect after
-        // the sensor task re-inits at boot (same rule save_pins and
-        // save_sensor_enabled already follow) — so a demo_mode change DOES
-        // require a reboot to safely apply, unlike before. reboot_required
-        // is only set true when demo_mode actually changed, not on every
-        // save_features call (e.g. a Firebase-only toggle stays reboot-free).
-        bool wasFbEnabled = currentConfig.firebase_enabled;
+        // Cloud uploads are gated at runtime. Changing demo mode swaps GPIO
+        // assignments and requires the sensor task to reinitialize at boot.
         bool wasDemoMode = currentConfig.demo_mode;
         bool newDemoMode = doc["demo"] | currentConfig.demo_mode;
-        firebaseSetEnabled(doc["fb_en"] | currentConfig.firebase_enabled);
-
-        // Turning Firebase Upload back on (including right after an
-        // auto-disable at FIREBASE_MAX_CONSECUTIVE_FAILURES) is an explicit
-        // "try again" — start the failure streak over instead of
-        // auto-disabling again on the very next tick.
-        if (currentConfig.firebase_enabled && !wasFbEnabled)
-        {
-            firebaseResetFailureCount();
-        }
+        if (pairingEnabled()) currentConfig.cloud_enabled = doc["cloud_en"] | currentConfig.cloud_enabled;
 
         bool demoModeChanged = (newDemoMode != wasDemoMode);
         currentConfig.demo_mode = newDemoMode;
@@ -858,7 +758,7 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         uint32_t r = doc["int_read"] | currentConfig.interval_read_ms;
         uint32_t w = doc["int_ws"] | currentConfig.interval_ws_ms;
         uint32_t v = doc["int_vit"] | currentConfig.interval_vitals_ms;
-        uint32_t f = doc["int_fb"] | currentConfig.interval_fb_ms;
+        uint32_t cloud = doc["int_cloud"] | currentConfig.interval_cloud_ms;
 
         auto clamp = [](uint32_t x) -> uint32_t
         { return x < 2000 ? 2000 : (x > 60000 ? 60000 : x); };
@@ -866,7 +766,7 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         currentConfig.interval_read_ms = clamp(r);
         currentConfig.interval_ws_ms = clamp(w);
         currentConfig.interval_vitals_ms = clamp(v);
-        currentConfig.interval_fb_ms = clamp(f);
+        if (pairingEnabled()) currentConfig.interval_cloud_ms = clamp(cloud);
         if (!state_save())
         {
             webLog(0, LOG_ERR, "save_intervals: state_save() failed — settings may not be fully persisted.");
@@ -1009,17 +909,10 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         delay(1000);
         ESP.restart();
     }
-    else if (cmd == "test_firebase")
+    else if (cmd == "test_cloud")
     {
-        if (pairingEnabled())
-        {
-            sendCmdAck(client, cmd, pairingCloudReady(), pairingCloudReady() ? "" : "No successful cloud upload yet.");
-            return;
-        }
-        // Keep AsyncTCP callbacks free of HTTPS waits. The cloud worker
-        // returns the usual acknowledgement through firebaseNetworkLoop().
-        if (!firebaseRequestTest(client->id()))
-            sendCmdAck(client, cmd, false, "Cloud request already running or unavailable. Try Test Connection again shortly.");
+        const char *error = pairingCloudLastError();
+        sendCmdAck(client, cmd, !error[0], error);
     }
     else if (cmd == "request_vitals")
     {
