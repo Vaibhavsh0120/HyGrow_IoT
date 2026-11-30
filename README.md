@@ -272,15 +272,16 @@ reconnect attempts if the board remains offline. You can close the connecting
 screen to inspect the offline dashboard; device actions still need a live
 connection.
 
-**Network recovery:** after losing Wi-Fi, an enrolled board opens a Bluetooth
-recovery window for its current owner. Hold BOOT for 3 seconds while the
-board is running, then release it to open the window manually. Select the
-board in the HyGrow app and enter the new Wi-Fi details and the current Web
-Doctor password. Change that password in **Settings → Devices** while near
-the board.
+**Bluetooth pairing and network recovery.** Hold BOOT for 3 seconds and
+release it to turn pairing mode on or off. The onboard status light blinks
+green while pairing is open. The window closes automatically after 5 minutes.
+An enrolled board also opens a recovery window after losing Wi-Fi. Select it
+in the HyGrow app and enter the new Wi-Fi details and the current Web Doctor
+password. Change that password in **Settings → Devices** while near the board.
 
 Hold BOOT for 30 seconds and release it to clear Wi-Fi, cloud credentials,
-and on-board ownership and restore the Web Doctor password to `hygrowadmin`.
+and on-board ownership, restore the Web Doctor password to `hygrowadmin`,
+and start a fresh pairing window.
 The device UID, pins and calibration are preserved. The next successful
 online claim rotates the cloud ownership and credentials.
 

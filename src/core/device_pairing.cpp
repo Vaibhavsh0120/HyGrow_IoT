@@ -30,7 +30,9 @@ constexpr char statusPath[] = "/api/owned-status";
 constexpr char resetAdminPassword[] = "hygrowadmin";
 constexpr size_t doctorPasswordMax = 64;
 constexpr uint32_t recordMagic = 0x48595031;
-constexpr uint32_t windowMs = 600000;
+constexpr uint32_t windowMs = 5 * 60 * 1000;
+constexpr uint32_t windowMarker = uint32_t{1} << 31;
+constexpr uint32_t windowClockMask = windowMarker - 1;
 constexpr uint32_t joinTimeoutMs = 25000;
 constexpr uint32_t claimRetryMs = 2000;
 constexpr uint32_t claimTimeoutMs = 120000;
@@ -76,17 +78,19 @@ uint32_t s_connectStarted = 0;
 uint32_t s_retryAt = 0;
 uint64_t s_expiresAt = 0;
 bool s_clockStarted = false;
-std::atomic_bool s_openRequested {false};
+std::atomic_bool s_toggleRequested {false};
 std::atomic_bool s_resetRequested {false};
-std::atomic_bool s_connected {false};
+std::atomic<int32_t> s_pairingConnection {-1};
 std::atomic<const char *> s_cloudError {"Waiting for a successful cloud upload."};
 std::atomic<uint32_t> s_lastCloudOk {0};
+BLEServer *s_server;
 BLEAdvertising *s_advertising;
 BLECharacteristic *s_info;
 BLECharacteristic *s_reply;
 BLECharacteristic *s_networks;
 bool s_advertisingNow = false;
-std::atomic<uint32_t> s_windowUntil {0};
+// Reserve the high bit for the open marker, leaving a wrap-safe clock in the low bits.
+std::atomic<uint32_t> s_windowStart {0};
 bool s_openedRecovery = false;
 bool s_recoveringWifi = false;
 uint32_t s_lostAt = 0;
@@ -99,9 +103,9 @@ String s_frame;
 CloudAccessToken s_token;
 TelemetryClockAnchor s_clockAnchor;
 
-bool alive(uint32_t now, uint32_t deadline)
+bool windowOpen(uint32_t now, uint32_t started)
 {
-    return deadline && static_cast<int32_t>(deadline - now) > 0;
+    return started && ((now - started) & windowClockMask) < windowMs;
 }
 
 bool validId(const char *value, size_t maximum)
@@ -164,7 +168,7 @@ void status(const char *state, const char *code = nullptr)
     serializeJson(doc, json);
     s_reply->setValue(std::string(json.c_str()));
     // The complete value is always available for a GATT read after a short notification.
-    if (s_connected) s_reply->notify();
+    if (s_pairingConnection >= 0) s_reply->notify();
 }
 
 void refreshChallenge()
@@ -196,7 +200,9 @@ void refreshChallenge()
 class ServerCallbacks : public BLEServerCallbacks {
     void onConnect(BLEServer *server, esp_ble_gatts_cb_param_t *params) override
     {
-        if (!alive(millis(), s_windowUntil) || s_connected.exchange(true))
+        int32_t empty = -1;
+        if (!pairingWindowOpen() || !s_pairingConnection.compare_exchange_strong(empty, params->connect.conn_id) ||
+            !pairingWindowOpen())
         {
             server->disconnect(params->connect.conn_id);
             return;
@@ -204,12 +210,12 @@ class ServerCallbacks : public BLEServerCallbacks {
         refreshChallenge();
         status("ready");
     }
-    void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *) override
+    void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *params) override
     {
-        s_connected = false;
-        // Invalidate a partially transmitted request without cancelling an
-        // already accepted Wi-Fi join and its restart-safe cloud completion.
         Lock lock;
+        int32_t connection = params->disconnect.conn_id;
+        if (!s_pairingConnection.compare_exchange_strong(connection, -1)) return;
+        // Invalidate a partial request and let an accepted join finish.
         s_input = "";
         s_frame = "";
         s_challenge = "";
@@ -217,12 +223,13 @@ class ServerCallbacks : public BLEServerCallbacks {
 };
 
 class WriteCallbacks : public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *value, esp_ble_gatts_cb_param_t *) override
+    void onWrite(BLECharacteristic *value, esp_ble_gatts_cb_param_t *params) override
     {
         const auto bytes = value->getValue();
-        if (!s_connected || !alive(millis(), s_windowUntil) || bytes.empty()) return;
+        if (bytes.empty()) return;
         Lock lock;
-        if (s_frame.length() || s_state != JoinState::Idle) return;
+        if (s_pairingConnection != params->write.conn_id || !pairingWindowOpen() ||
+            s_frame.length() || s_state != JoinState::Idle) return;
         for (size_t i = 0; i < bytes.size(); ++i)
         {
             if (bytes[i] == '\0' || s_input.length() >= maxFrame)
@@ -249,9 +256,9 @@ void initBluetooth()
     if (s_advertising) return;
     BLEDevice::init(s_label.c_str());
     BLEDevice::setMTU(517);
-    auto *server = BLEDevice::createServer();
-    server->setCallbacks(&s_serverCallbacks);
-    auto *service = server->createService(BLEUUID(serviceUuid), 20);
+    s_server = BLEDevice::createServer();
+    s_server->setCallbacks(&s_serverCallbacks);
+    auto *service = s_server->createService(BLEUUID(serviceUuid), 20);
     s_info = service->createCharacteristic(infoUuid, BLECharacteristic::PROPERTY_READ);
     auto *write = service->createCharacteristic(writeUuid, BLECharacteristic::PROPERTY_WRITE);
     write->setCallbacks(&s_writeCallbacks);
@@ -260,7 +267,7 @@ void initBluetooth()
     s_networks = service->createCharacteristic(networksUuid, BLECharacteristic::PROPERTY_READ);
     s_networks->setValue(std::string("[]"));
     service->start();
-    s_advertising = server->getAdvertising();
+    s_advertising = s_server->getAdvertising();
     BLEAdvertisementData adv, scan;
     adv.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
     adv.setCompleteServices(BLEUUID(serviceUuid));
@@ -270,15 +277,29 @@ void initBluetooth()
     s_advertising->setScanResponse(true);
 }
 
-void openWindow(uint32_t now)
+void disconnectPairingClient()
+{
+    {
+        Lock lock;
+        s_input = "";
+        s_frame = "";
+        s_challenge = "";
+    }
+    const auto connection = s_pairingConnection.exchange(-1);
+    if (connection >= 0) s_server->disconnect(static_cast<uint16_t>(connection));
+}
+
+void openWindow(JoinState job = JoinState::Idle)
 {
     initBluetooth();
-    s_windowUntil = now + windowMs;
-    if (!s_connected && !s_advertisingNow)
-    {
-        s_advertising->start();
-        s_advertisingNow = true;
-    }
+    if (job == JoinState::Idle) disconnectPairingClient();
+    s_windowStart = millis() | windowMarker;
+}
+
+void closeWindow()
+{
+    // Stop discovery and writes. A connected app may still be reading its result.
+    s_windowStart = 0;
 }
 
 void updateWifiScan(uint32_t now)
@@ -424,7 +445,7 @@ void processFrame(const String &frame)
     bool accepted = false;
     {
         Lock lock;
-        if (s_challenge == challenge && s_state == JoinState::Idle && !s_resetRequested)
+        if (s_challenge == challenge && s_state == JoinState::Idle && pairingWindowOpen() && !s_resetRequested)
         {
             s_candidate = candidate;
             s_state = JoinState::Joining;
@@ -788,7 +809,7 @@ void pairingInit(AsyncWebServer &server)
     else if (s_current.ownershipEpoch)
         connect(s_current);
     else
-        openWindow(millis());
+        openWindow();
 
     auto *handler = new AsyncCallbackJsonWebHandler(statusPath, ownedStatus);
     handler->setMethod(HTTP_POST);
@@ -799,13 +820,19 @@ void pairingInit(AsyncWebServer &server)
 const char *pairingNetworkStatus()
 {
     if (WiFi.status() == WL_CONNECTED) return "connected";
-    if (s_enabled && alive(millis(), s_windowUntil)) return "pairing";
+    if (pairingWindowOpen()) return "pairing";
     return "disconnected";
 }
 
-void pairingRequestWindow()
+bool pairingWindowOpen()
 {
-    if (s_enabled) s_openRequested = true;
+    const auto started = s_windowStart.load();
+    return windowOpen(millis(), started);
+}
+
+void pairingRequestToggleWindow()
+{
+    s_toggleRequested = true;
 }
 
 void pairingRequestReset()
@@ -880,25 +907,35 @@ void pairingNetworkLoop()
         s_mdnsAddress = ip;
     }
 
-    if (!online && owner.ownershipEpoch && job == JoinState::Idle)
-    {
-        if (!s_lostAt) s_lostAt = now;
-        if (!s_openedRecovery && now - s_lostAt >= 15000)
-        {
-            s_openedRecovery = true;
-            openWindow(now);
-        }
-    }
-    else if (online)
+    const auto started = s_windowStart.load();
+    if (started && !windowOpen(now, started)) closeWindow();
+
+    if (online)
     {
         s_openedRecovery = false;
         s_lostAt = 0;
     }
-    if (s_openRequested.exchange(false)) openWindow(now);
+    if (s_toggleRequested.exchange(false))
+    {
+        // A manual choice takes priority over automatic recovery for this outage.
+        if (!online && owner.ownershipEpoch) s_openedRecovery = true;
+        if (pairingWindowOpen()) closeWindow();
+        else openWindow(job);
+    }
+    else if (!online && owner.ownershipEpoch && job == JoinState::Idle)
+    {
+        if (!s_lostAt) s_lostAt = now;
+        if (pairingWindowOpen()) s_openedRecovery = true;
+        if (!s_openedRecovery && now - s_lostAt >= 15000)
+        {
+            s_openedRecovery = true;
+            openWindow();
+        }
+    }
     if (s_advertising)
     {
-        const bool open = alive(now, s_windowUntil);
-        const bool connected = s_connected;
+        const bool open = pairingWindowOpen();
+        const bool connected = s_pairingConnection >= 0;
         if (!open && s_advertisingNow) { s_advertising->stop(); s_advertisingNow = false; }
         if (connected) s_advertisingNow = false;
         if (open && !connected && !s_advertisingNow && job == JoinState::Idle)
@@ -917,7 +954,7 @@ void pairingNetworkLoop()
             frame = s_frame;
             s_frame = "";
         }
-        if (frame.length()) processFrame(frame);
+        if (frame.length() && pairingWindowOpen()) processFrame(frame);
     }
     else if (job == JoinState::Joining)
     {
@@ -1043,7 +1080,7 @@ void pairingCloudWork()
             s_state = JoinState::Idle;
             s_storage.remove("pending");
             strlcpy(currentConfig.wifi_ssid, completed.ssid, sizeof(currentConfig.wifi_ssid));
-            s_windowUntil = 0;
+            s_windowStart = 0;
             s_cloudError = "Waiting for a successful cloud upload.";
         }
         else

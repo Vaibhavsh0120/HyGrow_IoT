@@ -122,10 +122,11 @@ void bootButtonTaskWrapper(void *)
             if (now - releaseStart >= 100)
             {
                 if (resetArmed || releaseStart - pressStart >= BOOT_HOLD_OWNER_RESET_MS) pairingRequestReset();
-                else if (releaseStart - pressStart >= BOOT_HOLD_PAIR_MS) pairingRequestWindow();
+                else if (releaseStart - pressStart >= BOOT_HOLD_PAIR_MS) pairingRequestToggleWindow();
                 pressed = resetArmed = false;
             }
         }
+        ledUpdatePairing(pairingWindowOpen(), now);
         vTaskDelay(pdMS_TO_TICKS(BOOT_POLL_MS));
     }
 }
@@ -300,9 +301,7 @@ void setup()
         &SensorTaskHandle,
         1);
 
-    // 4. BOOT button hold-to-reset watcher, pinned to Core 0 alongside the
-    // network task. Tiny stack — it only does digitalRead()/millis() polling
-    // and, on a long hold, calls into state.cpp/led_status.cpp.
+    // 4. BOOT gestures and pairing indicator, beside the network task.
     xTaskCreatePinnedToCore(
         bootButtonTaskWrapper,
         "BootButtonTask",

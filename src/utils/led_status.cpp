@@ -4,22 +4,31 @@
 
 Adafruit_NeoPixel pixel(1, PIN_RGB_LED, NEO_GRB + NEO_KHZ800);
 
-// Adafruit_NeoPixel is not reentrant/thread-safe, but this single pixel is
-// now driven from two different FreeRTOS tasks on two different cores: the
-// sensor task (task_sensor.cpp, core 1, via ledCycleErrors()/ledSetSolid())
-// and the BOOT-button watcher (HyGrow_IoT.ino, core 0, via ledBlink() during
-// a 10s/20s hold). Without a lock, a hold-to-reset blink could interleave
-// its pixel.show() calls with the sensor task's, corrupting a frame or (in
-// the worst case) racing the underlying RMT/bit-bang driver state. Every
-// public function here takes this mutex for the duration of its pixel
-// writes to serialize the two tasks instead.
+// The sensor, network and BOOT tasks share the onboard NeoPixel across cores.
 static SemaphoreHandle_t ledMutex = nullptr;
+static uint32_t sensorColor = 0;
+static uint32_t displayedColor = 0;
+static uint32_t pairingColor = 0;
+static uint32_t pairingStartedAt = 0;
+static bool pairingActive = false;
+static uint8_t activeSignals = 0;
 
 static void ledLock() {
     if (ledMutex) xSemaphoreTake(ledMutex, portMAX_DELAY);
 }
 static void ledUnlock() {
     if (ledMutex) xSemaphoreGive(ledMutex);
+}
+
+static void showColorLocked(uint32_t color) {
+    if (displayedColor == color) return;
+    pixel.setPixelColor(0, color);
+    pixel.show();
+    displayedColor = color;
+}
+
+static void showStatusLocked() {
+    if (activeSignals == 0) showColorLocked(pairingActive ? pairingColor : sensorColor);
 }
 
 // Color Map matching your specification:
@@ -45,31 +54,43 @@ void ledStatusInit() {
 
 void ledSetSolid(uint8_t r, uint8_t g, uint8_t b) {
     ledLock();
-    pixel.setPixelColor(0, pixel.Color(r, g, b));
-    pixel.show();
+    sensorColor = pixel.Color(r, g, b);
+    showStatusLocked();
     ledUnlock();
 }
 
 void ledStatusOff() {
+    ledSetSolid(0, 0, 0);
+}
+
+void ledUpdatePairing(bool open, uint32_t now) {
     ledLock();
-    pixel.clear();
-    pixel.show();
+    if (open && !pairingActive) pairingStartedAt = now;
+    pairingActive = open;
+    const bool lit = open && (now - pairingStartedAt) % 1000 < 500;
+    pairingColor = lit ? pixel.Color(0, 255, 0) : 0;
+    showStatusLocked();
     ledUnlock();
 }
 
 void ledBlink(uint8_t r, uint8_t g, uint8_t b, uint8_t times, uint16_t onMs, uint16_t offMs) {
+    ledLock();
+    ++activeSignals;
+    ledUnlock();
     for (uint8_t i = 0; i < times; i++) {
         ledLock();
-        pixel.setPixelColor(0, pixel.Color(r, g, b));
-        pixel.show();
+        showColorLocked(pixel.Color(r, g, b));
         ledUnlock();
         delay(onMs);
         ledLock();
-        pixel.clear();
-        pixel.show();
+        showColorLocked(0);
         ledUnlock();
         delay(offMs);
     }
+    ledLock();
+    --activeSignals;
+    showStatusLocked();
+    ledUnlock();
 }
 
 void ledCycleErrors(const bool sensorErrors[], const bool sensorEnabled[]) {
@@ -85,8 +106,8 @@ void ledCycleErrors(const bool sensorErrors[], const bool sensorEnabled[]) {
             cycleIndex = (cycleIndex + 1) % S_COUNT;
             if (sensorEnabled[cycleIndex] && sensorErrors[cycleIndex]) {
                 ledLock();
-                pixel.setPixelColor(0, ERROR_COLORS[cycleIndex]);
-                pixel.show();
+                sensorColor = ERROR_COLORS[cycleIndex];
+                showStatusLocked();
                 ledUnlock();
                 return;
             }
@@ -109,14 +130,8 @@ void ledMultiSensorFailure() {
     if (millis() - lastToggle > 150) {
         lastToggle = millis();
         on = !on;
-        ledLock();
-        if (on) {
-            pixel.setPixelColor(0, pixel.Color(255, 255, 255)); // White
-        } else {
-            pixel.clear();
-        }
-        pixel.show();
-        ledUnlock();
+        const uint8_t level = on ? 255 : 0;
+        ledSetSolid(level, level, level);
     }
 }
 
@@ -128,8 +143,5 @@ void ledMultiSensorFailure() {
 // filesystem image" — and nothing else on this board ever produces it.
 // Call once (not in a loop) — it just sets the pixel and returns.
 void ledFilesystemHaltSolid() {
-    ledLock();
-    pixel.setPixelColor(0, pixel.Color(255, 0, 255)); // Magenta
-    pixel.show();
-    ledUnlock();
+    ledSetSolid(255, 0, 255);
 }
