@@ -16,12 +16,11 @@
 // ============================================================================
 
 // --- Bluetooth setup on an enrolled board ---
-// Use the same 32-byte key as the backend enrollment. Leave the Device ID
-// empty to use the board's stable esp32-<eFuse MAC> identity. Keep an explicit
-// ID for a board previously enrolled under that ID. Set the backend's HTTPS
-// origin (https://hygrow-india.duckdns.org for the Coolify API). Leave all
-// three empty for a local-only build.
-#define HYGROW_SETUP_DEVICE_ID ""
+// Use the same 32-byte key as the board's backend enrollment. Firmware derives
+// the enrollment ID as esp32-<eFuse MAC> from the ESP32. The first successful
+// pairing adds that UID to the user account. Set the backend HTTPS origin
+// (https://hygrow-india.duckdns.org for Coolify), or leave both values empty
+// for a local-only build.
 #define HYGROW_SETUP_BOOTSTRAP_KEY_HEX ""
 #define HYGROW_SETUP_API_URL ""
 
@@ -35,10 +34,6 @@
 // Direct Coolify credentials need no Firebase key. Set this public API key
 // only for a backend that issues a Firebase custom token.
 #define FALLBACK_FIREBASE_API_KEY ""
-
-// --- Device Identity ---
-// Used to separate data if you have multiple ESP32s running this firmware
-#define FALLBACK_DEVICE_ID "hygrow-node-alpha"
 
 // --- Demo Mode (first-boot default) ---
 // true  = every sensor ships ON and generates simulated data immediately,

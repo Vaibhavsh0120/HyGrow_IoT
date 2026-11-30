@@ -336,7 +336,6 @@ void state_init()
   loadStr(prefs, "wifi_pass", currentConfig.wifi_pass, sizeof(currentConfig.wifi_pass), "");
   if (prefs.isKey("ap_pass")) prefs.remove("ap_pass");
 
-  loadStr(prefs, "dev_id", currentConfig.device_id, sizeof(currentConfig.device_id), DEFAULT_DEVICE_ID);
 
   // Timing. Clamped the same as save_intervals (command_handlers.cpp) so an old
   // pre-clamp NVS value or corrupted entry can't leave an interval at an
@@ -470,7 +469,6 @@ bool state_save()
   ok &= prefs.putString("wifi_ssid", currentConfig.wifi_ssid) > 0 || strlen(currentConfig.wifi_ssid) == 0;
   ok &= prefs.putString("wifi_pass", currentConfig.wifi_pass) > 0 || strlen(currentConfig.wifi_pass) == 0;
 
-  ok &= prefs.putString("dev_id", currentConfig.device_id) > 0 || strlen(currentConfig.device_id) == 0;
 
   // Numeric/bool putX() calls write a fixed-size value that's never empty,
   // so unlike the strings above, 0 bytes written always means a real

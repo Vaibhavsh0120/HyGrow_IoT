@@ -28,10 +28,7 @@
 #error "secrets.h is missing. Copy example.secrets.h to secrets.h and set the required board configuration."
 #endif
 
-// Pairing requires a board key and HTTPS origin. An empty ID uses the hardware ID.
-#ifndef HYGROW_SETUP_DEVICE_ID
-#error "secrets.h is missing HYGROW_SETUP_DEVICE_ID — see example.secrets.h."
-#endif
+// Pairing requires a board key and HTTPS origin.
 #ifndef HYGROW_SETUP_BOOTSTRAP_KEY_HEX
 #error "secrets.h is missing HYGROW_SETUP_BOOTSTRAP_KEY_HEX — see example.secrets.h."
 #endif
@@ -44,15 +41,11 @@
 #ifndef FALLBACK_FIREBASE_API_KEY
 #error "Define FALLBACK_FIREBASE_API_KEY in secrets.h. Leave it empty for direct Coolify authentication."
 #endif
-#ifndef FALLBACK_DEVICE_ID
-#error "secrets.h is missing FALLBACK_DEVICE_ID — see example.secrets.h."
-#endif
 #ifndef FALLBACK_DEMO_MODE
 #error "secrets.h is missing FALLBACK_DEMO_MODE — see example.secrets.h. Set it to true or false explicitly."
 #endif
 
 // ---------- Identity & cloud ----------
-#define DEFAULT_DEVICE_ID FALLBACK_DEVICE_ID                     // [NVS] dev_id
 #define DEFAULT_ADMIN_PASS FALLBACK_ADMIN_PASS                   // [NVS] admin_pass (auth namespace) — "" = unconfigured
 #define SERIAL_BAUD_RATE 115200                                  // compile-time only
 

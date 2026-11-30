@@ -724,7 +724,7 @@ bool pairingHasOwner()
     Lock lock;
     return s_current.ownershipEpoch > 0;
 }
-const char *pairingDeviceId() { return s_enabled ? s_deviceId : currentConfig.device_id; }
+const char *pairingDeviceId() { return s_deviceId; }
 const char *pairingCloudLastError()
 {
     if (!s_enabled) return "This board is local-only.";
@@ -740,15 +740,16 @@ void pairingInit(AsyncWebServer &server)
 {
     const String backend = HYGROW_SETUP_API_URL;
     const auto initial = telemetryRead();
-    const char *id = HYGROW_SETUP_DEVICE_ID[0] ? HYGROW_SETUP_DEVICE_ID : initial.hardwareId;
-    s_enabled = validId(id, sizeof(s_deviceId) - 1) && backend.startsWith("https://") &&
+    strlcpy(s_deviceId, initial.hardwareId, sizeof(s_deviceId));
+    telemetrySetDeviceId(s_deviceId);
+    s_enabled = validId(s_deviceId, sizeof(s_deviceId) - 1) && backend.startsWith("https://") &&
         pairingCrypto::decode(HYGROW_SETUP_BOOTSTRAP_KEY_HEX, sizeof(s_bootstrap), s_bootstrap);
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     if (!s_enabled)
     {
-        if (HYGROW_SETUP_DEVICE_ID[0] || HYGROW_SETUP_BOOTSTRAP_KEY_HEX[0] || HYGROW_SETUP_API_URL[0])
+        if (HYGROW_SETUP_BOOTSTRAP_KEY_HEX[0] || HYGROW_SETUP_API_URL[0])
         {
             webLog(0, LOG_ERR, "Bluetooth setup configuration is incomplete.");
             return;
@@ -775,8 +776,6 @@ void pairingInit(AsyncWebServer &server)
     char name[15];
     snprintf(name, sizeof(name), "HyGrow-%04X", unsigned(ESP.getEfuseMac() & 0xffff));
     s_label = name;
-    strlcpy(s_deviceId, id, sizeof(s_deviceId));
-    telemetrySetDeviceId(s_deviceId);
     if (load("pending", s_candidate) && s_candidate.resetCounter == s_current.resetCounter &&
         strcmp(s_candidate.claimId, s_current.claimId) != 0 && s_candidate.claimId[0])
     {
