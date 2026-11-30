@@ -1,4 +1,5 @@
 #include "device_pairing.h"
+#include "coolify_tls.h"
 #include "pairing_crypto.h"
 #include "pairing_outbox.h"
 #include "firebase_tls.h"
@@ -17,6 +18,7 @@
 #include <atomic>
 #include <esp_wifi.h>
 #include <sys/time.h>
+#include <utility>
 
 namespace {
 constexpr char serviceUuid[] = "3cee0001-4819-4b53-83bd-3ba4284b1fb5";
@@ -43,8 +45,14 @@ struct Credentials {
     char claimId[65] {};
     char ownerUid[129] {};
     char firebaseUid[129] {};
-    char refreshToken[1024] {};
+    char refreshToken[1024] {}; // Only Firebase-based enrollment stores one.
     uint8_t lanKey[32] {};
+};
+
+struct CloudAccessToken {
+    String value;
+    uint32_t refreshedAt = 0;
+    uint32_t ttlMs = 0;
 };
 
 enum class JoinState { Idle, Joining, Pending, Completing };
@@ -60,6 +68,7 @@ struct Lock {
 bool s_enabled = false;
 bool s_storageReady = false;
 uint8_t s_bootstrap[32];
+char s_deviceId[32];
 Credentials s_current;
 Credentials s_candidate;
 JoinState s_state = JoinState::Idle;
@@ -87,9 +96,7 @@ String s_label;
 String s_challenge;
 String s_input;
 String s_frame;
-String s_token;
-uint32_t s_tokenAt = 0;
-uint32_t s_tokenTtl = 0;
+CloudAccessToken s_token;
 TelemetryClockAnchor s_clockAnchor;
 
 bool alive(uint32_t now, uint32_t deadline)
@@ -174,9 +181,9 @@ void refreshChallenge()
         counter = s_current.resetCounter;
         ownershipEpoch = s_current.ownershipEpoch;
     }
-    const String input = "pair-v1\n" + String(HYGROW_SETUP_DEVICE_ID) + "\n" + String(counter) + "\n" + challenge;
+    const String input = "pair-v1\n" + String(s_deviceId) + "\n" + String(counter) + "\n" + challenge;
     JsonDocument doc;
-    doc["deviceId"] = HYGROW_SETUP_DEVICE_ID;
+    doc["deviceId"] = s_deviceId;
     doc["resetCounter"] = counter;
     doc["ownershipEpoch"] = ownershipEpoch;
     doc["challenge"] = challenge;
@@ -369,7 +376,7 @@ void processFrame(const String &frame)
     else
     {
     if (!challenge.length() || !pairingCrypto::decrypt(s_bootstrap, incoming["sealed"], 780, claim) ||
-        claim["deviceId"] != HYGROW_SETUP_DEVICE_ID || claim["challenge"].as<String>() != challenge ||
+        claim["deviceId"] != s_deviceId || claim["challenge"].as<String>() != challenge ||
         !claim["resetCounter"].is<uint32_t>() || claim["resetCounter"].as<uint32_t>() != prior.resetCounter ||
         !claim["ownershipEpoch"].is<uint32_t>() || !claim["expiresAt"].is<uint64_t>() ||
         !copyValue(claim["ownerUid"], candidate.ownerUid, sizeof(candidate.ownerUid)) ||
@@ -454,11 +461,14 @@ int post(const String &url, const String &payload, String &reply, const String &
 {
     if (!url.startsWith("https://") || !epochMs() || WiFi.status() != WL_CONNECTED) return 0;
     WiFiClientSecure client;
+    const bool googleIdentity = url.startsWith("https://identitytoolkit.googleapis.com/") ||
+        url.startsWith("https://securetoken.googleapis.com/");
 #ifdef HYGROW_SETUP_ROOT_CA
-    client.setCACert(url.startsWith("https://identitytoolkit.googleapis.com/") ||
-                     url.startsWith("https://securetoken.googleapis.com/") ? FIREBASE_ROOT_CA : HYGROW_SETUP_ROOT_CA);
+    client.setCACert(googleIdentity ? FIREBASE_ROOT_CA : HYGROW_SETUP_ROOT_CA);
 #else
-    client.setCACert(FIREBASE_ROOT_CA);
+    const bool coolify = url.startsWith("https://hygrow-india.duckdns.org/") ||
+        url.startsWith("https://hygrow-india.duckdns.org:443/");
+    client.setCACert(!googleIdentity && coolify ? COOLIFY_ROOT_CA : FIREBASE_ROOT_CA);
 #endif
     client.setHandshakeTimeout(6);
     HTTPClient http;
@@ -488,7 +498,41 @@ String api(const char *path)
     return base + "/api/device-setup/" + path;
 }
 
-bool parseFirebaseToken(const String &reply, Credentials &record, bool refresh)
+bool setAccessToken(CloudAccessToken &out, const char *value, uint32_t seconds)
+{
+    if (seconds < 60 || seconds > 3600) return false;
+    out.value = value;
+    out.refreshedAt = millis();
+    out.ttlMs = (seconds - 30) * 1000;
+    return out.value.length() == strlen(value);
+}
+
+bool base64UrlCharacters(const char *begin, const char *end)
+{
+    for (; begin != end; ++begin)
+    {
+        const char ch = *begin;
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) return false;
+    }
+    return true;
+}
+
+bool parseBackendToken(JsonVariantConst data, CloudAccessToken &out)
+{
+    const JsonString value = data["backendToken"].as<JsonString>();
+    const char *bearer = value.c_str();
+    if (!bearer || value.size() > 1073 || strlen(bearer) != value.size() ||
+        strncmp(bearer, "hgd1.", 5) != 0 || !data["expiresIn"].is<uint32_t>()) return false;
+    const char *payload = bearer + 5;
+    const char *separator = strchr(payload, '.');
+    const char *end = bearer + value.size();
+    if (!separator || separator == payload || separator - payload > 1024 || end - separator != 44 ||
+        !base64UrlCharacters(payload, separator) || !base64UrlCharacters(separator + 1, end)) return false;
+    return setAccessToken(out, bearer, data["expiresIn"].as<uint32_t>());
+}
+
+bool parseFirebaseToken(const String &reply, Credentials &record, bool refresh, CloudAccessToken &out)
 {
     JsonDocument data;
     if (reply.length() > 8192 || deserializeJson(data, reply, DeserializationOption::NestingLimit(3))) return false;
@@ -499,16 +543,13 @@ bool parseFirebaseToken(const String &reply, Credentials &record, bool refresh)
     if (strcmp(uid, record.firebaseUid) != 0 || !*id || strlen(id) > 7000 || seconds < 60 || seconds > 3600 ||
         !copyValue(refresh ? data["refresh_token"] : data["refreshToken"], record.refreshToken, sizeof(record.refreshToken)))
         return false;
-    s_token = id;
-    s_tokenAt = millis();
-    s_tokenTtl = (seconds - 30) * 1000;
-    return s_token.length() != 0;
+    return setAccessToken(out, id, seconds);
 }
 
-bool complete(const Credentials &input, Credentials &result, bool &rejected)
+bool complete(const Credentials &input, Credentials &result, bool &rejected, CloudAccessToken &out)
 {
     JsonDocument body;
-    const String id = HYGROW_SETUP_DEVICE_ID;
+    const String id = s_deviceId;
     body["deviceId"] = id;
     body["claimId"] = input.claimId;
     body["proof"] = pairingCrypto::sign(s_bootstrap, "complete-v1\n" + id + "\n" + input.claimId);
@@ -517,11 +558,18 @@ bool complete(const Credentials &input, Credentials &result, bool &rejected)
     rejected = code == 400 || code == 401 || code == 403 || code == 409 || code == 410;
     if (code < 200 || code >= 300) return false;
     JsonDocument identity;
-    if (reply.length() > 8192 || deserializeJson(identity, reply) || identity["deviceId"].as<String>() != id ||
+    if (reply.length() > 8192 || deserializeJson(identity, reply, DeserializationOption::NestingLimit(3)) ||
+        identity["deviceId"].as<String>() != id ||
         !identity["ownershipEpoch"].is<uint32_t>() ||
         identity["ownershipEpoch"].as<uint32_t>() != input.ownershipEpoch) return false;
     result = input;
-    if (!copyValue(identity["firebaseUid"], result.firebaseUid, sizeof(result.firebaseUid))) return false;
+    if (!copyValue(identity["firebaseUid"], result.firebaseUid, sizeof(result.firebaseUid)) ||
+        !validId(result.firebaseUid, sizeof(result.firebaseUid) - 1)) return false;
+    if (!identity["backendToken"].isUnbound())
+    {
+        memset(result.refreshToken, 0, sizeof(result.refreshToken));
+        return parseBackendToken(identity.as<JsonVariantConst>(), out);
+    }
     const char *customToken = identity["customToken"] | "";
     if (!*customToken || strlen(customToken) > 7000 || !strlen(FALLBACK_FIREBASE_API_KEY)) return false;
     JsonDocument grant;
@@ -530,12 +578,35 @@ bool complete(const Credentials &input, Credentials &result, bool &rejected)
     reply = "";
     const int exchange = post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=" +
                               String(FALLBACK_FIREBASE_API_KEY), jsonString(grant), reply);
-    return exchange >= 200 && exchange < 300 && parseFirebaseToken(reply, result, false);
+    return exchange >= 200 && exchange < 300 && parseFirebaseToken(reply, result, false, out);
 }
 
-bool token(Credentials &record)
+bool renewBackendToken(const Credentials &record, CloudAccessToken &out)
 {
-    if (s_token.length() && millis() - s_tokenAt < s_tokenTtl) return true;
+    const uint64_t timestamp = epochMs();
+    if (!timestamp) return false;
+    char message[80];
+    const int length = snprintf(message, sizeof(message), "token-v1\n%s\n%lu\n%llu", s_deviceId,
+        static_cast<unsigned long>(record.ownershipEpoch), static_cast<unsigned long long>(timestamp));
+    if (length <= 0 || static_cast<size_t>(length) >= sizeof(message)) return false;
+    const String proof = pairingCrypto::sign(s_bootstrap, message);
+    if (proof.length() != 64) return false;
+    JsonDocument body;
+    body["deviceId"] = s_deviceId;
+    body["ownershipEpoch"] = record.ownershipEpoch;
+    body["timestamp"] = timestamp;
+    body["proof"] = proof;
+    String reply;
+    const int code = post(api("token"), jsonString(body), reply);
+    JsonDocument response;
+    return code >= 200 && code < 300 && reply.length() <= 8192 &&
+        !deserializeJson(response, reply, DeserializationOption::NestingLimit(3)) &&
+        parseBackendToken(response.as<JsonVariantConst>(), out);
+}
+
+bool renewFirebaseToken(Credentials &record, CloudAccessToken &out)
+{
+    if (!strlen(FALLBACK_FIREBASE_API_KEY)) return false;
     String grant = "grant_type=refresh_token&refresh_token=";
     for (const unsigned char *c = reinterpret_cast<const unsigned char *>(record.refreshToken); *c; ++c)
     {
@@ -546,7 +617,16 @@ bool token(Credentials &record)
     String reply;
     const int code = post("https://securetoken.googleapis.com/v1/token?key=" +
                           String(FALLBACK_FIREBASE_API_KEY), grant, reply, "", "application/x-www-form-urlencoded");
-    if (code < 200 || code >= 300 || !parseFirebaseToken(reply, record, true)) return false;
+    return code >= 200 && code < 300 && parseFirebaseToken(reply, record, true, out);
+}
+
+bool token(Credentials &record)
+{
+    if (s_token.value.length() && millis() - s_token.refreshedAt < s_token.ttlMs) return true;
+    s_token = {};
+    CloudAccessToken renewed;
+    const bool valid = record.refreshToken[0] ? renewFirebaseToken(record, renewed) : renewBackendToken(record, renewed);
+    if (!valid) return false;
     Lock lock;
     if (strcmp(s_current.claimId, record.claimId) != 0 || s_resetRequested) return false;
     if (strcmp(s_current.refreshToken, record.refreshToken) != 0)
@@ -554,6 +634,7 @@ bool token(Credentials &record)
         if (!persist("owner", record)) return false;
         s_current = record;
     }
+    s_token = std::move(renewed);
     return true;
 }
 
@@ -584,12 +665,12 @@ int sendTelemetry(Credentials &record, const SavedTelemetry &reading)
     writeTelemetryJson(inner["status"].to<JsonObject>(), reading.snapshot, reading.recordedUptime);
     if (inner.overflowed()) return 0;
     const String payload = jsonString(inner);
-    request["deviceId"] = HYGROW_SETUP_DEVICE_ID;
+    request["deviceId"] = s_deviceId;
     request["payload"] = payload;
     request["proof"] = pairingCrypto::sign(s_bootstrap, "telemetry-v1\n" + payload);
     String reply;
-    const int code = post(api("telemetry"), jsonString(request), reply, s_token);
-    if (code == 401) s_token = "";
+    const int code = post(api("telemetry"), jsonString(request), reply, s_token.value);
+    if (code == 401 || code == 403) s_token = {};
     return code;
 }
 
@@ -613,7 +694,7 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
         value["ownershipEpoch"].as<uint32_t>() != owner.ownershipEpoch ||
         (strlen(nonce) != 24 && strlen(nonce) != 32) ||
         !pairingCrypto::decode(nonce, strlen(nonce) / 2, nonceBytes) ||
-        !pairingCrypto::verify(owner.lanKey, "lan-v1\n" + String(HYGROW_SETUP_DEVICE_ID) + "\n" +
+        !pairingCrypto::verify(owner.lanKey, "lan-v1\n" + String(s_deviceId) + "\n" +
             String(owner.ownershipEpoch) + "\n" + nonce, value["proof"] | ""))
     {
         request->send(403);
@@ -643,7 +724,7 @@ bool pairingHasOwner()
     Lock lock;
     return s_current.ownershipEpoch > 0;
 }
-const char *pairingDeviceId() { return s_enabled ? HYGROW_SETUP_DEVICE_ID : currentConfig.device_id; }
+const char *pairingDeviceId() { return s_enabled ? s_deviceId : currentConfig.device_id; }
 const char *pairingCloudLastError()
 {
     if (!s_enabled) return "This board is local-only.";
@@ -658,7 +739,9 @@ uint32_t pairingCloudLastOk() { return s_lastCloudOk; }
 void pairingInit(AsyncWebServer &server)
 {
     const String backend = HYGROW_SETUP_API_URL;
-    s_enabled = validId(HYGROW_SETUP_DEVICE_ID, 31) && backend.startsWith("https://") &&
+    const auto initial = telemetryRead();
+    const char *id = HYGROW_SETUP_DEVICE_ID[0] ? HYGROW_SETUP_DEVICE_ID : initial.hardwareId;
+    s_enabled = validId(id, sizeof(s_deviceId) - 1) && backend.startsWith("https://") &&
         pairingCrypto::decode(HYGROW_SETUP_BOOTSTRAP_KEY_HEX, sizeof(s_bootstrap), s_bootstrap);
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
@@ -692,7 +775,8 @@ void pairingInit(AsyncWebServer &server)
     char name[15];
     snprintf(name, sizeof(name), "HyGrow-%04X", unsigned(ESP.getEfuseMac() & 0xffff));
     s_label = name;
-    telemetrySetDeviceId(HYGROW_SETUP_DEVICE_ID);
+    strlcpy(s_deviceId, id, sizeof(s_deviceId));
+    telemetrySetDeviceId(s_deviceId);
     if (load("pending", s_candidate) && s_candidate.resetCounter == s_current.resetCounter &&
         strcmp(s_candidate.claimId, s_current.claimId) != 0 && s_candidate.claimId[0])
     {
@@ -790,7 +874,7 @@ void pairingNetworkLoop()
     {
         MDNS.setInstanceName(s_label);
         MDNS.addService("hygrow", "tcp", 80);
-        MDNS.addServiceTxt("hygrow", "tcp", "deviceId", HYGROW_SETUP_DEVICE_ID);
+        MDNS.addServiceTxt("hygrow", "tcp", "deviceId", pairingDeviceId());
         MDNS.addServiceTxt("hygrow", "tcp", "path", statusPath);
         s_mdnsAddress = ip;
     }
@@ -942,8 +1026,9 @@ void pairingCloudWork()
     }
 
     Credentials completed;
+    CloudAccessToken refreshed;
     bool rejected = false;
-    const bool completeOk = complete(record, completed, rejected);
+    const bool completeOk = complete(record, completed, rejected, refreshed);
     bool saved = false;
     {
         Lock lock;
@@ -952,6 +1037,7 @@ void pairingCloudWork()
         {
             saved = true;
             s_current = completed;
+            s_token = std::move(refreshed);
             s_candidate = Credentials{};
             s_state = JoinState::Idle;
             s_storage.remove("pending");

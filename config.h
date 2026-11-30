@@ -28,7 +28,7 @@
 #error "secrets.h is missing. Copy example.secrets.h to secrets.h and set the required board configuration."
 #endif
 
-// Enrolled builds require all three settings. Legacy builds define them as empty.
+// Pairing requires a board key and HTTPS origin. An empty ID uses the hardware ID.
 #ifndef HYGROW_SETUP_DEVICE_ID
 #error "secrets.h is missing HYGROW_SETUP_DEVICE_ID — see example.secrets.h."
 #endif
@@ -42,7 +42,7 @@
 #error "secrets.h is missing FALLBACK_ADMIN_PASS — see example.secrets.h. Set it to \"\" explicitly if you want the device to boot Unconfigured (Set Password modal) rather than omitting it."
 #endif
 #ifndef FALLBACK_FIREBASE_API_KEY
-#error "secrets.h is missing FALLBACK_FIREBASE_API_KEY for paired device authentication — see example.secrets.h."
+#error "Define FALLBACK_FIREBASE_API_KEY in secrets.h. Leave it empty for direct Coolify authentication."
 #endif
 #ifndef FALLBACK_DEVICE_ID
 #error "secrets.h is missing FALLBACK_DEVICE_ID — see example.secrets.h."

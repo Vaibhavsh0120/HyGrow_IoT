@@ -127,9 +127,10 @@ for the board details.
 ## First setup
 
 1. Copy [`example.secrets.h`](example.secrets.h) to `secrets.h` in the project
-   root. Set the enrolled device ID, unique bootstrap key, HTTPS API origin,
-   and the Firebase project's public API key. The backend enrollment must
-   contain the same device and hardware IDs plus the bootstrap key. Keep
+   root. Set the board's unique bootstrap key and the HTTPS API origin. An
+   empty setup Device ID uses the board's stable `esp32-<eFuse MAC>` hardware
+   ID. Keep an existing enrolled ID explicitly if it differs. The backend
+   enrollment must use the resulting Device ID, hardware ID, and key. Keep
    real `secrets.h` files and enrolled firmware binaries private. An empty
    admin password uses the default pairing password on an enrolled board.
 2. Build the firmware with PlatformIO:
@@ -156,8 +157,8 @@ for the board details.
    the board from **Add device**. The board blinks when selected. Enter its Web
    Doctor password, then choose a 2.4 GHz Wi-Fi network and enter its password.
    Fresh and ownership-reset boards wait for these details over Bluetooth.
-   First setup requires
-   internet to confirm the owner and issue the board's own Firebase identity.
+   First setup requires internet to confirm the owner and issue the board's
+   access token.
    The embedded dashboard is available on the joined network at
    `http://HyGrow-XXXX.local/` or the address printed on the serial console.
 
@@ -291,14 +292,18 @@ requires the current password. Config frames and boot logs omit secrets.
 
 After pairing, use **Web Doctor → Settings → Cloud telemetry** to control
 **Upload sensor readings**. Unpaired boards keep readings local. The board
-authenticates with its Firebase device credential and sends signed telemetry
-to the HyGrow API.
+authenticates and sends signed telemetry to the HyGrow API. The Coolify API
+issues short-lived device tokens. The firmware keeps them in memory and
+requests new ones with the enrolled board key after expiry or restart. A
+legacy Firebase-backed API uses the optional Firebase public API key and
+the board's saved Firebase refresh credential.
 
 Cloud connections verify TLS certificate chains. The cloud worker starts
 network time synchronization and waits for a valid clock without blocking the
 local dashboard. Networks that block SNTP can prevent cloud uploads, while
-local telemetry remains available. Firebase Auth trust anchors live in
-`src/core/firebase_tls.h`. Use `HYGROW_SETUP_ROOT_CA` if the API uses a
+local telemetry remains available. The firmware trusts Let's Encrypt's ISRG
+roots for `https://hygrow-india.duckdns.org` and Google Trust Services roots
+for Firebase. Use `HYGROW_SETUP_ROOT_CA` if a different API origin needs a
 different CA.
 
 An enrolled device buffers up to 24 hours of measured readings during an
@@ -317,20 +322,21 @@ identity or connection errors separately from local connectivity.
 
 ### Device name and pairing
 
-Enroll the board in the matching HyGrow backend and flash it with its stable
-Device ID, HTTPS backend URL, and unique bootstrap key. For the complete
+Enroll the board in the matching HyGrow backend and flash it with its HTTPS
+backend URL, unique bootstrap key, and Device ID if it differs from the
+hardware ID. For the complete
 procedure, see the [backend enrollment guide](https://github.com/Keys-3/HyGrow_Software/blob/main/BackEnd/README.md#device-pairing-and-crop-history).
 
 On first boot, an unowned board advertises as `HyGrow-XXXX` over Bluetooth.
 In the Android or iOS app, open **Settings → Devices** to pair, enter its
 Web Doctor password, and supply the 2.4 GHz Wi-Fi details. First pairing
-requires internet so the backend can confirm the owner and issue a
-Firebase credential for the board's permanent UID. Rename the board from
-the app without changing its Device ID or Firebase UID.
+requires internet so the backend can confirm the owner and issue credentials
+for the board's permanent UID. Rename the board from the app without
+changing its Device ID or UID.
 
 The paired board sends signed readings to the Express API. The API checks
-the board's identity and ownership, writes the latest reading to Firestore
-at `devices/{deviceId}`, and stores measured history for an active crop.
+the board's identity and ownership, stores the latest reading, and records
+measured history for the crop cycle that was active at capture.
 The app subscribes to the latest reading in Firestore and requests crop
 history through Express.
 
@@ -350,8 +356,8 @@ The firmware refreshes its sensor maps with each sample. Unavailable readings
 are `null`. The local status schema reports sample timing from the board and
 uses `null` for the cloud receipt timestamp.
 
-Deploy the matching backend, Firestore rules, and app reader before flashing
-this firmware for cloud use.
+Deploy the matching backend and app reader before flashing this firmware for
+cloud use. Firebase deployments also require the matching Firestore rules.
 
 ## Recovery and troubleshooting
 

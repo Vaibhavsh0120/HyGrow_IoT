@@ -8,8 +8,8 @@ Implementation scope is `HyGrow_IoT`; no app or AI code was changed.
 Unenrolled boards answer IPv4 UDP discovery on **39400** and serve read-only
 JSON at **`http://<device-ip>:80/status`**. Paired boards use Bonjour and an
 encrypted status exchange. Both local transports work on reachable Wi-Fi
-without internet. Paired boards also have a cloud snapshot in Firestore for
-remote access. Track internet reachability and LAN reachability separately.
+without internet. Paired boards also have an authenticated cloud snapshot
+for remote access. Track internet reachability and LAN reachability separately.
 Use the contract below to match replies to the selected device.
 
 The firmware samples sensors once per configured cycle. Local status, the
@@ -182,19 +182,20 @@ sensor task can leave HTTP working; increasing sample age reveals that state.
 5. After consecutive HTTP failures, rediscover and retry with capped delays
    such as 2, 4, 8 and 15 seconds. Resume normal polling after success. Don't
    scan all `192.168.*` IPs or broadcast on every sensor poll.
-6. If local access to a paired device is unavailable, use its authenticated
-   Firestore transport. Mark stale cached readings explicitly when neither
-   transport is fresh. Treat the backend as the writer of the cloud snapshot.
+6. If local access to a paired device is unavailable, use the authenticated
+   backend snapshot for Coolify and Firestore for legacy deployments. Mark
+   stale cached readings explicitly when neither transport is fresh.
 
 The default firmware read cadence is **2 seconds**, dashboard push cadence
 **1 second**, and cloud cadence **10 seconds**. Saved settings override these
 defaults. Settings about sensors can require reboot and will appear in the
 published snapshot after the next completed cycle.
 
-Paired boards send signed telemetry to the HyGrow backend using their
-Firebase Auth device identity. The backend writes the canonical latest
-snapshot to `devices/{deviceId}` with the current ownership generation and
-its receipt timestamp in `lastUpdated`. The backend also stores measured
+Paired boards send signed telemetry to the HyGrow backend. The Coolify API
+issues short-lived device tokens and accepts signed renewals. Legacy
+deployments use Firebase device credentials. The backend stores the latest
+snapshot with the current ownership generation and its receipt timestamp in
+`lastUpdated`. The backend also stores measured
 samples for the crop cycle that was active at capture time. Unpaired boards
 provide local readings only.
 
@@ -247,9 +248,10 @@ settings and commands retain their existing WebSocket login boundary.
   hardware reads and JSON generation happen outside that lock.
 - Pairing and paired telemetry use a separate cloud worker. The local
   dashboard and LAN status continue responding during cloud requests.
-- The board refreshes its Firebase Auth device token for the backend.
-  Enrolled devices can buffer up to 24 hours of measured samples for
-  backfill after a network outage.
+- The board renews its device token as needed. Coolify access tokens are
+  kept in memory and renewed with a signed request after reboot. Enrolled
+  devices can buffer up to 24 hours of measured samples for backfill after
+  a network outage.
 - Web Doctor reports pairing and upload status under **Cloud telemetry**.
   The **Upload sensor readings** preference controls paired uploads.
 - Discovery uses the core's asynchronous UDP implementation, bounded requests,
@@ -283,7 +285,8 @@ local static server with mocked device traffic; it requires Playwright.
 The host checks use simulated inputs. Verify radio behavior, sensor accuracy,
 Firestore rules and device performance on the target setup. Cloud requests
 verify TLS certificate chains and wait for network time before sending
-credentials. Firebase Auth uses the Google Trust Services R1/R3/R4 roots.
+credentials. The Coolify origin uses the ISRG X1/X2 roots. Firebase Auth
+uses the Google Trust Services R1/R3/R4 roots.
 SNTP is nonblocking; unavailable time or a rejected certificate keeps cloud
 uploads offline while local telemetry continues. Trust roots require maintenance
 before expiry/rotation. Physical TLS and WAN recovery still need hardware tests.

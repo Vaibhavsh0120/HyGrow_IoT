@@ -16,9 +16,11 @@
 // ============================================================================
 
 // --- Bluetooth setup on an enrolled board ---
-// Use the same unique device ID and 32-byte key as the backend enrollment.
-// Supply an HTTPS backend origin. Leave all three empty only for a build
-// without Bluetooth pairing, such as a legacy board with saved Wi-Fi.
+// Use the same 32-byte key as the backend enrollment. Leave the Device ID
+// empty to use the board's stable esp32-<eFuse MAC> identity. Keep an explicit
+// ID for a board previously enrolled under that ID. Set the backend's HTTPS
+// origin (https://hygrow-india.duckdns.org for the Coolify API). Leave all
+// three empty for a local-only build.
 #define HYGROW_SETUP_DEVICE_ID ""
 #define HYGROW_SETUP_BOOTSTRAP_KEY_HEX ""
 #define HYGROW_SETUP_API_URL ""
@@ -29,9 +31,10 @@
 // A 30-second BOOT ownership reset restores the pairing password.
 #define FALLBACK_ADMIN_PASS ""
 
-// --- Paired device authentication ---
-// Public API key for exchanging the backend-issued Firebase Auth token.
-#define FALLBACK_FIREBASE_API_KEY "YOUR_FIREBASE_WEB_API_KEY"
+// --- Legacy paired device authentication ---
+// Direct Coolify credentials need no Firebase key. Set this public API key
+// only for a backend that issues a Firebase custom token.
+#define FALLBACK_FIREBASE_API_KEY ""
 
 // --- Device Identity ---
 // Used to separate data if you have multiple ESP32s running this firmware
