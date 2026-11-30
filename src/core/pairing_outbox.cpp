@@ -1,5 +1,6 @@
 #include "pairing_outbox.h"
 #include <LittleFS.h>
+#include <cstring>
 
 namespace {
 constexpr char filePath[] = "/_hygrow_owner_buffer.bin";
@@ -28,6 +29,19 @@ struct Cursor {
 
 Cursor s_cursor;
 bool s_opened = false;
+uint64_t s_nextUntimedMinute = 0;
+
+bool resolveCaptureTime(SavedTelemetry &reading, const TelemetryClockAnchor &anchor)
+{
+    if (reading.capturedAt) return true;
+    if (!anchor.bootId[0] ||
+        strncmp(reading.snapshot.bootId, anchor.bootId, sizeof(anchor.bootId)) != 0 ||
+        reading.snapshot.sampledUptimeMs > anchor.uptimeMs) return false;
+    const uint64_t age = anchor.uptimeMs - reading.snapshot.sampledUptimeMs;
+    if (age >= anchor.wallTimeMs) return false;
+    reading.capturedAt = anchor.wallTimeMs - age;
+    return true;
+}
 
 uint32_t checksum(const void *record, size_t size)
 {
@@ -58,6 +72,7 @@ void selectTelemetryOutbox(uint32_t ownershipEpoch)
 {
     if (s_opened && s_cursor.epoch == ownershipEpoch) return;
     s_opened = true;
+    s_nextUntimedMinute = 0;
     Cursor saved;
     auto file = LittleFS.open(statePath, FILE_READ);
     const bool restored = file && file.read(reinterpret_cast<uint8_t *>(&saved), sizeof(saved)) == sizeof(saved) &&
@@ -77,8 +92,10 @@ void selectTelemetryOutbox(uint32_t ownershipEpoch)
 
 bool bufferTelemetry(const SavedTelemetry &reading)
 {
-    const uint64_t bucket = reading.capturedAt / minuteMs;
-    if (!s_cursor.epoch || !bucket || bucket <= s_cursor.latestBucket) return false;
+    const bool timed = reading.capturedAt != 0;
+    const uint64_t bucket = (timed ? reading.capturedAt : reading.snapshot.sampledUptimeMs) / minuteMs;
+    if (!s_cursor.epoch || (timed && bucket <= s_cursor.latestBucket) ||
+        (!timed && (!reading.snapshot.bootId[0] || bucket < s_nextUntimedMinute))) return false;
     Record record{};
     record.formatId = format;
     record.epoch = s_cursor.epoch;
@@ -94,32 +111,38 @@ bool bufferTelemetry(const SavedTelemetry &reading)
     Cursor next = s_cursor;
     if (next.tail - next.head == capacity) ++next.head;
     ++next.tail;
-    next.latestBucket = bucket;
-    return save(next);
+    if (timed) next.latestBucket = bucket;
+    if (!save(next)) return false;
+    if (!timed) s_nextUntimedMinute = bucket + 1;
+    return true;
 }
 
-bool peekTelemetryOutbox(SavedTelemetry &reading)
+bool peekTelemetryOutbox(SavedTelemetry &reading, const TelemetryClockAnchor &anchor)
 {
-    while (s_cursor.head != s_cursor.tail)
+    if (s_cursor.head == s_cursor.tail) return false;
+    Cursor next = s_cursor;
+    auto file = LittleFS.open(filePath, FILE_READ);
+    bool found = false;
+    while (next.head != next.tail)
     {
         Record record{};
-        auto file = LittleFS.open(filePath, FILE_READ);
-        const bool valid = file && file.seek(position(s_cursor.head), SeekSet) &&
+        const bool valid = file && file.seek(position(next.head), SeekSet) &&
             file.read(reinterpret_cast<uint8_t *>(&record), sizeof(record)) == sizeof(record) &&
-            record.formatId == format && record.epoch == s_cursor.epoch && record.index == s_cursor.head &&
+            record.formatId == format && record.epoch == next.epoch && record.index == next.head &&
             record.checksum == checksum(&record.reading, sizeof(record.reading));
-        if (file) file.close();
-        if (valid)
+        if (valid && !record.reading.capturedAt && !anchor.wallTimeMs) break;
+        if (valid && resolveCaptureTime(record.reading, anchor))
         {
             reading = record.reading;
-            return true;
+            found = true;
+            break;
         }
-        // A failed or interrupted file write cannot hold up later readings.
-        Cursor skipped = s_cursor;
-        ++skipped.head;
-        if (!save(skipped)) break;
+        // Skip damaged writes and untimed readings from a boot we cannot date.
+        ++next.head;
     }
-    return false;
+    if (file) file.close();
+    if (next.head != s_cursor.head && !save(next)) return false;
+    return found;
 }
 
 void removeTelemetryOutboxEntry()

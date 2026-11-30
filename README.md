@@ -289,7 +289,13 @@ local dashboard. Networks that block SNTP can therefore prevent cloud uploads;
 local telemetry remains available. Public trust anchors live in
 `src/core/firebase_tls.h` and need updating before CA rotation or June 2036.
 
-The device can update one Firestore document at `devices/{firebaseUid}` by
+An enrolled device buffers up to 24 hours of measured readings during an
+outage. After a cold start, it uses uptime to record samples until its clock
+synchronizes. History from that boot can then backfill with the original
+capture times. If the device restarts again before synchronizing, those
+untimed samples cannot be dated and will be skipped.
+
+A legacy device can update one Firestore document at `devices/{firebaseUid}` by
 default. You can change the collection in Cloud Provisioning. The document
 holds current readings and status, **not** a reading history. A disabled or
 failed sensor sends `null` for its reading; it does not make the whole device

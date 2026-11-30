@@ -100,6 +100,7 @@ String s_frame;
 String s_token;
 uint32_t s_tokenAt = 0;
 uint32_t s_tokenTtl = 0;
+TelemetryClockAnchor s_clockAnchor;
 
 bool alive(uint32_t now, uint32_t deadline)
 {
@@ -569,13 +570,18 @@ bool token(Credentials &record)
 bool currentReading(SavedTelemetry &reading)
 {
     const auto snapshot = telemetryRead();
-    const uint64_t now = epochMs();
-    if (!now || !snapshot.sampleSequence) return false;
     const uint64_t uptime = telemetryUptimeMs();
-    if (uptime < snapshot.sampledUptimeMs) return false;
+    const uint64_t now = epochMs();
+    if (!snapshot.sampleSequence || uptime < snapshot.sampledUptimeMs) return false;
     const auto age = uptime - snapshot.sampledUptimeMs;
-    if (age >= now || age > 60000) return false;
-    reading = {now - age, uptime, snapshot};
+    if (age > 60000) return false;
+    if (now && !s_clockAnchor.wallTimeMs)
+    {
+        s_clockAnchor.wallTimeMs = now;
+        s_clockAnchor.uptimeMs = uptime;
+        strlcpy(s_clockAnchor.bootId, snapshot.bootId, sizeof(s_clockAnchor.bootId));
+    }
+    reading = {now > age ? now - age : 0, uptime, snapshot};
     return true;
 }
 
@@ -873,6 +879,7 @@ bool pairingCloudWork()
     if (!s_lock || !s_storageReady || s_resetRequested) return true;
     Credentials record;
     bool pair = false;
+    bool canUpload = false;
     {
         Lock lock;
         if (s_state == JoinState::Pending && static_cast<int32_t>(millis() - s_retryAt) >= 0 &&
@@ -882,24 +889,28 @@ bool pairingCloudWork()
             record = s_candidate;
             pair = true;
         }
-        else if (s_state == JoinState::Idle) record = s_current;
+        else
+        {
+            record = s_current;
+            canUpload = s_state == JoinState::Idle;
+        }
     }
     if (!pair)
     {
         if (record.ownershipEpoch && currentConfig.firebase_enabled)
         {
             selectTelemetryOutbox(record.ownershipEpoch);
-            const bool online = WiFi.status() == WL_CONNECTED;
+            const bool online = canUpload && WiFi.status() == WL_CONNECTED;
             SavedTelemetry reading{};
             const bool hasReading = currentReading(reading);
-            const int code = online && hasReading ? sendTelemetry(record, reading) : 0;
+            const int code = online && hasReading && reading.capturedAt ? sendTelemetry(record, reading) : 0;
             const bool sent = code >= 200 && code < 300;
             s_cloudOk = sent;
             if (!sent && hasReading && sampleHasMeasuredSensor(reading.snapshot)) bufferTelemetry(reading);
             if (sent)
             {
                 s_lastCloudOk = millis();
-                if (peekTelemetryOutbox(reading))
+                if (peekTelemetryOutbox(reading, s_clockAnchor))
                 {
                     const int archived = sendTelemetry(record, reading);
                     if ((archived >= 200 && archived < 300) || archived == 400 || archived == 422)
