@@ -14,9 +14,11 @@ String payload;
 void wsTextAllAuthed(const String& value) { payload=value; }
 String auth_get_password_for_ws() { return "fixture-admin"; }
 String firebaseAutomaticEmail() { return "fixture-device@devices.hygrow"; }
+bool pairingEnabled() { return false; }
+const char *pairingDeviceId() { return currentConfig.device_id; }
 '''+serializer+r'''
 int main() {
-strcpy(currentConfig.wifi_pass,"fixture-wifi"); strcpy(currentConfig.ap_pass,"fixture-ap"); strcpy(currentConfig.fb_pass,"fixture-cloud");
+strcpy(currentConfig.wifi_pass,"fixture-wifi"); strcpy(currentConfig.fb_pass,"fixture-cloud");
 broadcastConfig(); JsonDocument doc; if(deserializeJson(doc,payload)) return 2;
 for(auto field : {"admin_pass","wifi_pass","ap_pass","fb_pass"}) if(!doc[field].isNull()) { std::cerr<<"Password disclosed: "<<field; return 1; }
 std::cout<<"Config password disclosure regression passed.\n";

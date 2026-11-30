@@ -17,6 +17,7 @@
 #include "state.h"
 #include "telemetry.h"
 #include "local_network.h"
+#include "device_pairing.h"
 #include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ArduinoJson.h>
@@ -42,41 +43,7 @@ void initNetworkTask()
     printBootSection("NETWORK");
     telemetryInit();
 
-    // 1. Wi-Fi Setup with SoftAP Fallback
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    if (String(currentConfig.wifi_ssid).length() > 0)
-    {
-        WiFi.begin(currentConfig.wifi_ssid, currentConfig.wifi_pass);
-        webLog(0, LOG_INFO, "Connecting to Wi-Fi: " + String(currentConfig.wifi_ssid));
-
-        unsigned long startAttempt = millis();
-        // 15-second timeout for STA
-        while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000)
-        {
-            delay(500);
-        }
-    }
-
-    // Resolved once the connect attempt above is done, so every later log
-    // line (and the final "reachable at" summary) always describes the
-    // network the device actually ended up on, whether that's the home
-    // Wi-Fi or the SoftAP fallback.
-    String reachableAt;
-
-    if (WiFi.status() != WL_CONNECTED)
-    {
-        webLog(0, LOG_WARN, "STA connection failed. Starting SoftAP fallback.");
-        WiFi.mode(WIFI_AP_STA); // Keep STA active in background to allow dynamic reconnects if possible
-        WiFi.softAP("HyGrow-Setup", currentConfig.ap_pass);
-        webLog(0, LOG_INFO, "SoftAP IP: " + WiFi.softAPIP().toString());
-        reachableAt = WiFi.softAPIP().toString();
-    }
-    else
-    {
-        webLog(0, LOG_INFO, "Wi-Fi Connected. IP: " + WiFi.localIP().toString());
-        reachableAt = WiFi.localIP().toString();
-    }
+    pairingInit(server);
 
     // Register the concrete JSON route before the catch-all static handler.
     localNetworkInit(server);
@@ -92,7 +59,13 @@ void initNetworkTask()
     }
     else
     {
-        server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+        server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setFilter([](AsyncWebServerRequest *request) {
+            const String &path = request->url();
+            if (path.indexOf("..") >= 0 || path.indexOf('%') >= 0) return false;
+            return path == "/" || path == "/index.html" || path == "/manifest.json" ||
+                path.startsWith("/css/") || path.startsWith("/js/") || path.startsWith("/icons/") ||
+                path.startsWith("/fonts/");
+        });
     }
 
     // 3. Web Server & File System Setup Complete
@@ -105,21 +78,23 @@ void initNetworkTask()
     // 5. Start Server
     server.begin();
     firebaseStartWorker();
-    // Explicit host:port, not just a bare IP — this is the exact string to
-    // type into a browser's address bar, and it matches what a person
-    // troubleshooting a "can't reach the login page" issue actually needs
-    // to double check first (right IP, but did they include the port /
-    // is it really 80, is there a stale bookmark pointing at an old IP).
-    webLog(0, LOG_INFO, "Web Server ready at: http://" + reachableAt + ":80/");
 }
 
 void networkTaskLoop()
 {
     ws.cleanupClients();
+    pairingNetworkLoop();
     localNetworkLoop();
     firebaseNetworkLoop();
 
     unsigned long currentMillis = millis();
+    static IPAddress lastAddress;
+    const auto address = WiFi.status() == WL_CONNECTED ? WiFi.localIP() : IPAddress{};
+    if (address != lastAddress)
+    {
+        if (address != IPAddress()) webLog(0, LOG_INFO, "Web Server ready at: http://" + address.toString() + ":80/");
+        lastAddress = address;
+    }
 
     // Dynamic cadence for Vitals (was a hardcoded 1000ms literal — now backed
     // by currentConfig.interval_vitals_ms, same pattern as the other timers).
@@ -158,7 +133,7 @@ void broadcastVitals()
     doc["free_heap"] = ESP.getFreeHeap();
     doc["min_free_heap"] = ESP.getMinFreeHeap();
     doc["uptime"] = millis() / 1000;
-    doc["wifi_status"] = (WiFi.status() == WL_CONNECTED) ? "connected" : "ap_mode";
+    doc["wifi_status"] = pairingNetworkStatus();
 
     // firebase_ready now reflects the outcome of the most recent real upload
     // attempt (see firebaseUploadCycle()), not just "Wi-Fi up + key present" —
@@ -166,8 +141,8 @@ void broadcastVitals()
     // attempted. If the feature is off, report false rather than a stale
     // last-known state.
     const auto firebase = firebaseReadStatus();
-    doc["firebase_ready"] = firebase.ready;
-    doc["firebase_last_ok_ms"] = firebase.lastOkMs;
+    doc["firebase_ready"] = pairingEnabled() ? pairingCloudReady() : firebase.ready;
+    doc["firebase_last_ok_ms"] = pairingEnabled() ? pairingCloudLastOk() : firebase.lastOkMs;
     doc["firebase_last_error"] = firebase.lastError;
 
     String payload;
@@ -186,9 +161,10 @@ void broadcastConfig()
     doc["fb_api"] = currentConfig.fb_api_key;
     doc["fb_proj"] = currentConfig.fb_project;
     doc["fb_email"] = currentConfig.fb_email;
-    doc["fb_auto_email"] = firebaseAutomaticEmail();
+    if (!pairingEnabled()) doc["fb_auto_email"] = firebaseAutomaticEmail();
+    doc["app_provisioned"] = pairingEnabled();
     doc["fb_col"] = currentConfig.fb_collection;
-    doc["dev_id"] = currentConfig.device_id;
+    doc["dev_id"] = pairingDeviceId();
     doc["ph_off"] = currentConfig.ph_offset;
     doc["ph_slope"] = currentConfig.ph_slope;
     doc["tds_k"] = currentConfig.tds_k;

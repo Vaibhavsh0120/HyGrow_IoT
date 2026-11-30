@@ -17,7 +17,6 @@ struct ConfigState
   // WiFi
   char wifi_ssid[33];
   char wifi_pass[65];
-  char ap_pass[65];
 
   // Firebase
   char fb_api_key[128];
@@ -122,9 +121,7 @@ struct VitalsState
   uint32_t heap_min_free;
   uint32_t uptime_s;
   bool wifi_connected;
-  bool ap_active;
   char ip[16];
-  char ap_ip[16];
   bool firebase_ready;      // reflects the outcome of the most recent real upload attempt
   uint32_t firebase_last_ok_ms;   // millis() of last successful Firestore upload; 0 = never
   char firebase_last_error[64];   // last upload error string; "" = no error recorded
@@ -164,6 +161,7 @@ void state_init();          // mount NVS, load config (defaults from config.h if
 // "Failed to save" to the client instead of an unconditional ack.
 bool state_save();
 bool state_save_device_id(const char *id);
+bool state_clear_wifi();
 bool state_pairing_identity(char (&code)[33], char (&hash)[65], bool create);
 bool state_device_account(const char *project, const char *hardwareId, char (&email)[64],
                           char (&password)[64], bool create);
@@ -203,11 +201,12 @@ String state_get_last_reset_reason();
 void auth_init();                          // mount the auth NVS namespace, load state into RAM
 bool auth_is_configured();                 // true once an admin password has been set
 bool auth_check_password(const String &candidate);
+bool auth_store_password(const String &newPass);
 String auth_read_password();               // for explicit admin-only Web Doctor reveal
 void auth_set_password(const String &newPass); // first-time setup OR admin-initiated change; also issues a fresh session token
 String auth_issue_token();                 // generates + persists a new random session token, returns it
 bool auth_check_token(const String &candidate);
-void auth_reset();                         // wipe ONLY the password + token (BOOT button 10s hold)
+void auth_reset();                         // wipe the local dashboard password and token
 // Log helper — core is 0 (network) or 1 (sensor); level is LOG_INFO/WARN/ERR.
 // Every call does three things, always in this order, so the Serial monitor
 // and the web Terminal (data/index.html Page 9) never drift apart:

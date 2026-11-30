@@ -24,6 +24,7 @@
 #include "telemetry.h"
 #include "firebase_retry.h"
 #include "firebase_tls.h"
+#include "device_pairing.h"
 #include <new>
 #include <time.h>
 
@@ -788,7 +789,7 @@ static void firebaseWorker(void *)
             s_pairReply = reply;
             portEXIT_CRITICAL(&s_settingsMux);
         }
-        else firebaseUploadCycle();
+        else if (!pairingCloudWork()) firebaseUploadCycle();
         portENTER_CRITICAL(&s_settingsMux);
         s_cloudBusy = false;
         portEXIT_CRITICAL(&s_settingsMux);
@@ -811,8 +812,14 @@ void firebaseRequestUpload()
     portENTER_CRITICAL(&s_settingsMux);
     const bool ready = !s_cloudBusy && !s_testClientId && !s_pairRequest.clientId;
     portEXIT_CRITICAL(&s_settingsMux);
-    if (ready && s_uploadWorker && currentConfig.firebase_enabled && WiFi.status() == WL_CONNECTED)
+    if (ready && s_uploadWorker && currentConfig.firebase_enabled &&
+        (pairingEnabled() || WiFi.status() == WL_CONNECTED))
         xTaskNotifyGive(s_uploadWorker);
+}
+
+void firebaseRequestSetupWork()
+{
+    if (s_uploadWorker) xTaskNotifyGive(s_uploadWorker);
 }
 
 bool firebaseRequestTest(uint32_t clientId)

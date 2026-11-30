@@ -292,6 +292,7 @@ def main():
             shutil.copyfile(root / "src/core" / name, core / name)
         (work / "Arduino.h").write_text(shared["ARDUINO"] + RTOS)
         (core / "task_network_internal.h").write_text(NETWORK)
+        (core / "device_pairing.h").write_text("inline bool pairingEnabled() { return false; }\ninline bool pairingCloudWork() { return false; }\n")
         (core / "task_network.h").write_text('#pragma once\n#include "task_network_internal.h"\n')
         (work / "HTTPClient.h").write_text(HTTP)
         (work / "WiFi.h").write_text("#pragma once\nconstexpr int WL_CONNECTED=3;\nstruct FakeWiFi { int status() { return WL_CONNECTED; } };\ninline FakeWiFi WiFi;\n")

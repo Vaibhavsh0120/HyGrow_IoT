@@ -62,6 +62,7 @@ void handleChangePasswordCommand(AsyncWebSocketClient *client, JsonDocument &doc
 // The network task only schedules; the dedicated worker owns TLS/uploads.
 void firebaseStartWorker();
 void firebaseRequestUpload();
+void firebaseRequestSetupWork();
 bool firebaseRequestTest(uint32_t clientId);
 bool firebaseRequestPairing(uint32_t clientId, const char *action, const char *argument);
 bool firebaseValidDeviceName(const char *name);

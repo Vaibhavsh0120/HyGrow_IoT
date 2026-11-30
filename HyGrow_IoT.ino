@@ -2,6 +2,7 @@
 #include <esp_system.h>
 #include "src/core/state.h"
 #include "src/core/task_network.h"
+#include "src/core/device_pairing.h"
 #include "src/core/task_sensor.h"
 #include "src/core/pin_safety.h"
 #include "src/utils/led_status.h"
@@ -84,98 +85,47 @@ static void enforceForbiddenPins()
 }
 
 // ----------------------------------------------------------------------------
-// BOOT button (GPIO0) hold-to-reset
-// ----------------------------------------------------------------------------
-// GPIO0 is the same pin as the board's BOOT button, wired active-LOW with an
-// external pull-up (standard on every ESP32/ESP32-S3 devkit). Held for:
-//   - 10s: Auth Reset  — wipes ONLY the admin password/session token
-//          (auth_reset(), state.cpp). Wi-Fi, sensors, and calibration are
-//          left untouched. Blinks the LED Red x3 to confirm.
-//   - 20s: Factory Reset — wipes all of NVS and reboots
-//          (state_factory_reset(), state.cpp). Blinks the LED Red x5 to
-//          confirm before the reboot.
-// A held button is checked every BOOT_POLL_MS; the two thresholds are each
-// fired exactly once per hold (latched via the fired flags below) so a very
-// long hold doesn't trigger the 10s action repeatedly on its way to 20s, or
-// fire the 20s action a second time if the button is held even longer.
-#define BOOT_BUTTON_PIN 0
-#define BOOT_POLL_MS 50
-#define BOOT_HOLD_AUTH_RESET_MS 10000
-#define BOOT_HOLD_FACTORY_RESET_MS 20000
+// BOOT is sampled only during normal operation. Defer the actual reboot
+// until it is released so GPIO0 cannot select the ROM download loader.
+constexpr uint8_t BOOT_BUTTON_PIN = 0;
+constexpr unsigned long BOOT_POLL_MS = 50;
+constexpr unsigned long BOOT_HOLD_PAIR_MS = 3000;
+constexpr unsigned long BOOT_HOLD_OWNER_RESET_MS = 30000;
 
-void bootButtonTaskWrapper(void *parameter)
+void bootButtonTaskWrapper(void *)
 {
     pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
-
-    unsigned long pressStart = 0;
     bool pressed = false;
-    bool authResetFired = false;
-    bool factoryResetFired = false;
-
+    bool resetArmed = false;
+    unsigned long pressStart = 0;
+    unsigned long releaseStart = 0;
     for (;;)
     {
-        bool down = (digitalRead(BOOT_BUTTON_PIN) == LOW);
-
-        if (down && !pressed)
+        const auto now = millis();
+        if (digitalRead(BOOT_BUTTON_PIN) == LOW)
         {
-            // Button just went down — start timing this hold.
-            pressed = true;
-            pressStart = millis();
-            authResetFired = false;
-            factoryResetFired = false;
-        }
-        else if (down && pressed)
-        {
-            unsigned long heldMs = millis() - pressStart;
-
-            if (!factoryResetFired && heldMs >= BOOT_HOLD_FACTORY_RESET_MS)
+            releaseStart = 0;
+            if (!pressed)
             {
-                factoryResetFired = true;
-                webLog(0, LOG_WARN, "BOOT button held 20s: FACTORY RESET triggered.");
-                ledBlink(255, 0, 0, 5); // Red x5, blocking — nothing else needs the CPU right now
-                state_factory_reset();  // wipes all NVS and reboots; never returns
+                pressed = true;
+                pressStart = now;
             }
-            else if (!authResetFired && heldMs >= BOOT_HOLD_AUTH_RESET_MS)
+            if (!resetArmed && now - pressStart >= BOOT_HOLD_OWNER_RESET_MS)
             {
-                authResetFired = true;
-                webLog(0, LOG_WARN, "BOOT button held 10s: AUTH RESET triggered (password only).");
-                ledBlink(255, 0, 0, 3); // Red x3
-                auth_reset();
-                webLog(0, LOG_WARN, "Admin password cleared. Wi-Fi/sensors/calibration untouched. Next page load will show Set Password.");
+                resetArmed = true;
+                ledBlink(255, 0, 0, 3);
             }
         }
-        else if (!down && pressed)
+        else if (pressed)
         {
-            // Released — log how long it was actually held. This is the key
-            // diagnostic for the "3 blinks at 10s, then 3 blinks again at 20s
-            // instead of 5" symptom: that happens when contact bounces mid-hold
-            // (a brief down->up->down blip the 50ms poll sees as a real
-            // release), which silently resets pressStart on the next tick and
-            // restarts the 10s count from zero. Without this log, that reset is
-            // invisible — the user only sees the blink pattern and has no way
-            // to tell "restarted the count" apart from "genuinely held to 20s".
-            unsigned long heldMs = millis() - pressStart;
-            pressed = false;
-
-            if (factoryResetFired)
+            if (!releaseStart) releaseStart = now;
+            if (now - releaseStart >= 100)
             {
-                // Already handled: state_factory_reset() reboots and never
-                // returns, so this branch is effectively unreachable, but
-                // kept for clarity/symmetry with the other two cases.
-            }
-            else if (authResetFired)
-            {
-                webLog(0, LOG_INFO, "BOOT button released after " + String(heldMs) + "ms (auth reset already fired; kept holding but never reached 20s, or contact broke before then).");
-            }
-            else if (heldMs >= BOOT_POLL_MS)
-            {
-                // Only log ordinary short presses/taps if they're at least one
-                // poll interval, to avoid spamming the log for pure electrical
-                // noise shorter than the loop can even observe meaningfully.
-                webLog(0, LOG_INFO, "BOOT button released after " + String(heldMs) + "ms (no reset triggered; hold 10s for auth reset, 20s for factory reset).");
+                if (resetArmed || releaseStart - pressStart >= BOOT_HOLD_OWNER_RESET_MS) pairingRequestReset();
+                else if (releaseStart - pressStart >= BOOT_HOLD_PAIR_MS) pairingRequestWindow();
+                pressed = resetArmed = false;
             }
         }
-
         vTaskDelay(pdMS_TO_TICKS(BOOT_POLL_MS));
     }
 }

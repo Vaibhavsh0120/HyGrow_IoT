@@ -108,10 +108,9 @@ assert.equal(context.validateAllPinFields(), true);
 
 // Settings edits stay visible outside Settings and survive a device config
 // refresh. The user can discard each group from the global marker.
-vm.runInContext("hasConfigSnapshot = true; globalConfigCache = { wifi_ssid: 'Old Wi-Fi', wifi_pass: 'secret', ap_pass: 'recovery' };", context);
+vm.runInContext("hasConfigSnapshot = true; globalConfigCache = { wifi_ssid: 'Old Wi-Fi', wifi_pass: 'secret' };", context);
 element('cfg-wifi-ssid').value = 'New Wi-Fi';
 element('cfg-wifi-pass').value = 'secret';
-element('cfg-ap-pass').value = 'recovery';
 context.updateUnsavedChanges();
 assert.equal(element('unsaved-widget').classList.contains('hidden'), false);
 assert.equal(element('unsaved-row-network').classList.contains('hidden'), false);

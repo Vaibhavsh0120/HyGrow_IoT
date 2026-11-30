@@ -123,11 +123,11 @@ for the board details.
 ## First setup
 
 1. Copy [`example.secrets.h`](example.secrets.h) to `secrets.h` in the project
-   root. Fill in the values you want at first boot. The SoftAP recovery
-   password must be empty (open network) or at least eight characters. An
-   empty admin password starts first-time password setup in the dashboard.
-   `secrets.h` is ignored by Git. These defaults are read again after a
-   factory reset.
+   root. Set the enrolled device ID, unique bootstrap key, HTTPS API origin,
+   and the Firebase project's public API key. The backend enrollment must
+   contain the same device and hardware IDs plus the bootstrap key. Keep
+   real `secrets.h` files and enrolled firmware binaries private. An empty
+   admin password starts password setup in the local dashboard.
 2. Build the firmware with PlatformIO:
 
    ```powershell
@@ -148,10 +148,12 @@ for the board details.
    pio run -e esp32-s3-n16r8 -t upload
    ```
 
-5. If the board cannot join Wi-Fi, connect your phone or computer to its
-   `HyGrow-Setup` network and open **http://192.168.4.1**. If it joined your
-   configured Wi-Fi, use the board's address on that network instead. Set or
-   enter the admin password when prompted.
+5. Sign in to the HyGrow mobile app, open **Settings → Devices**, and select
+   the board from **Add device**. The board blinks when selected. Choose a
+   2.4 GHz Wi-Fi network and enter its password. First setup requires
+   internet to confirm the owner and issue the board's own Firebase identity.
+   The embedded dashboard is available on the joined network at
+   `http://HyGrow-XXXX.local/` or the address printed on the serial console.
 
 The dashboard and firmware are uploaded separately. If you only upload the
 firmware, the web page may still be an older version. The board keeps saved
@@ -263,14 +265,21 @@ reconnect attempts if the board remains offline. You can close the connecting
 screen to inspect the offline dashboard; device actions still need a live
 connection.
 
-**Network recovery:** if the board cannot join your saved Wi-Fi, it starts
-the `HyGrow-Setup` network. Reconnect to it and return to 192.168.4.1 to
-correct the settings.
+**Network recovery:** after losing Wi-Fi, an enrolled board opens a Bluetooth
+recovery window for its current owner. Hold BOOT for 3 seconds while the
+board is running, then release it to open the window manually. Select the
+board in the HyGrow app and enter the new Wi-Fi details and the current Web
+Doctor password. Change that password in **Settings → Devices** while near
+the board.
 
-Passwords are write-only in Settings. Leave Wi-Fi, recovery AP and Firebase
-password fields blank to retain saved values. Changing the admin password
-requires typing the current password. Saved passwords are not returned in
-config frames or boot logs.
+Hold BOOT for 30 seconds and release it to clear Wi-Fi, cloud credentials,
+and on-board ownership and restore the Web Doctor password to `hygrowadmin`.
+The device UID, pins and calibration are preserved. The next successful
+online claim rotates the cloud ownership and credentials.
+
+On a legacy, unenrolled board, leave Wi-Fi and Firebase password fields blank
+in Settings to retain the saved values. Changing the dashboard admin password
+requires the current password. Config frames and boot logs omit secrets.
 
 ## Cloud upload (optional)
 
@@ -353,8 +362,9 @@ firmware.
 
 | Problem | What to do |
 | --- | --- |
-| Forgot the admin password | Hold the board's BOOT button for 10 seconds to reset only authentication. |
-| Need a full reset | Hold BOOT for 20 seconds, or use **Factory Reset** in Settings and type `RESET`. This erases saved Wi-Fi, cloud, pins, calibration, and password. |
+| Change Wi-Fi | Hold BOOT for 3 seconds and release. Select the board in the app and enter the current Web Doctor password. |
+| Forgot the admin password | Hold BOOT for 30 seconds and release. Pair the board again using `hygrowadmin`. |
+| Need a full factory reset | Use **Factory Reset** in the Web Doctor and type `RESET`. This also erases saved pins and calibration. |
 | Sensor disabled after boot | Check wiring. Then use that sensor's **Reset** action in Settings or enable it and save. The firmware can disable a sensor after five failed startup attempts. |
 | Dashboard missing or old | Regenerate compressed assets and upload the LittleFS image again. |
 | Filesystem mount failed | Reflash the LittleFS image. The onboard LED shows solid magenta at boot for this problem. |

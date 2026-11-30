@@ -82,6 +82,8 @@ TEST = r"""
 #include <esp_netif.h>
 #include <iostream>
 String firebaseLastUpdated() { return ""; }
+bool enrolled = false;
+bool pairingEnabled() { return enrolled; }
 #include <cstdlib>
 ConfigState currentConfig{};
 SensorState currentSensors{};
@@ -132,8 +134,9 @@ int main() {
     fakeSTA.info.ip.addr=0x4d00a8c0;
     probe(TCPIP_ADAPTER_IF_STA); deserializeJson(reply,fakeReply);
     require(reply["ip"]=="192.168.0.77","DHCP change left stale advertised IP");
-    probe(TCPIP_ADAPTER_IF_AP,0x0504a8c0); deserializeJson(reply,fakeReply);
-    require(reply["ip"]=="192.168.4.1","AP+STA discovery returned inaccessible station IP");
+    const auto beforeForeignInterface=fakeWrites;
+    probe(TCPIP_ADAPTER_IF_AP,0x0504a8c0);
+    require(fakeWrites==beforeForeignInterface,"A non-station interface received discovery telemetry");
     const auto accepted=fakeWrites;
     probe(TCPIP_ADAPTER_IF_STA,0x0501a8c0);
     probe(TCPIP_ADAPTER_IF_STA,0x0500a8c0,"unrelated");
@@ -143,7 +146,11 @@ int main() {
     const String body=R"({"type":"hygrow_discover","version":1,"requestId":"n"})";
     fakeOnPacket(AsyncUDPPacket{{body.begin(),body.end()},IPAddress(0x0500a8c0),TCPIP_ADAPTER_IF_STA});
     require(fakeWrites==accepted+1,"Burst rate limit failed");
-    std::cout<<"HTTP status/cache/CORS, UDP binding recovery, station/AP replies, DHCP changes, filtering and rate limits passed.\n";
+    enrolled=true;
+    AsyncWebServer protectedServer;
+    localNetworkInit(protectedServer);
+    require(protectedServer.routes.empty(),"An enrolled board exposes unauthenticated status");
+    std::cout<<"Legacy station discovery, DHCP changes, and enrolled LAN privacy passed.\n";
 }
 """
 
@@ -165,6 +172,7 @@ def main():
         (work/"esp_netif.h").write_text(NETIF)
         (work/"WiFi.h").write_text("#pragma once\n")
         (core/"task_network_internal.h").write_text("String firebaseLastUpdated();\n")
+        (core/"device_pairing.h").write_text("bool pairingEnabled();\n")
         (work/"esp_timer.h").write_text("#pragma once\n#include <cstdint>\nint64_t esp_timer_get_time();\n")
         (work/"esp_system.h").write_text("#pragma once\n#include <cstdint>\nuint32_t esp_random();\n")
         enum=re.search(r"enum SensorID\s*\{[^}]+\};",(root/"config.h").read_text()).group()

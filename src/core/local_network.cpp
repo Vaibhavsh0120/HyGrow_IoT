@@ -1,5 +1,6 @@
 #include "local_network.h"
 #include "local_protocol.h"
+#include "device_pairing.h"
 #include "task_network_internal.h"
 #include <AsyncUDP.h>
 #include <ESPAsyncWebServer.h>
@@ -21,11 +22,8 @@ static void discoveryPacket(AsyncUDPPacket packet)
 {
     if (packet.isIPv6() || !packet.remotePort() ||
         packet.length() > HYGROW_DISCOVERY_MAX_REQUEST) return;
-    // For broadcast packets localIP() is the broadcast destination. Resolve
-    // the actual incoming interface instead, including AP+STA operation.
-    const auto interface = packet.interface();
-    if (interface != TCPIP_ADAPTER_IF_STA && interface != TCPIP_ADAPTER_IF_AP) return;
-    auto *netif = esp_netif_get_handle_from_ifkey(interface == TCPIP_ADAPTER_IF_AP ? "WIFI_AP_DEF" : "WIFI_STA_DEF");
+    if (packet.interface() != TCPIP_ADAPTER_IF_STA) return;
+    auto *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t info{};
     if (!netif || esp_netif_get_ip_info(netif, &info) != ESP_OK) return;
     IPAddress local(info.ip.addr), mask(info.netmask.addr);
@@ -66,8 +64,8 @@ static void sendStatus(AsyncWebServerRequest *request)
 
 void localNetworkInit(AsyncWebServer &server)
 {
-    // Only this read-only route is public; all config and control remain
-    // behind the existing WebSocket authentication gate.
+    // Enrolled devices expose only the owner-authenticated LAN status route.
+    if (pairingEnabled()) return;
     server.on("/status", HTTP_GET, sendStatus);
     server.on("/status", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
         auto *response = request->beginResponse(204);
@@ -91,6 +89,7 @@ void localNetworkInit(AsyncWebServer &server)
 
 void localNetworkLoop()
 {
+    if (pairingEnabled()) return;
     // A wildcard lwIP UDP listener survives STA disconnect/DHCP address
     // changes. Each reply resolves the current interface address anew.
     if (s_listening || static_cast<uint32_t>(millis() - s_lastListenAttempt) < 5000) return;

@@ -19,7 +19,7 @@
          tags no matter what. Self-hosted at /manifest.json (served
          straight off LittleFS alongside everything else, see
          server.serveStatic("/") in task_network.cpp) — this device may
-         only ever be reachable over its own SoftAP with no internet
+         only ever be reachable on a local network with no internet
          uplink, so like the fonts/favicon below, nothing here can depend
          on an external URL. theme-color matches the manifest's
          background_color/theme_color and the app's own dark surface
@@ -54,7 +54,7 @@
 
     <!-- Self-hosted favicon (data/icons/favicon.svg) — same reasoning as the
          self-hosted fonts below: this device may only ever be reachable
-         over its own SoftAP with no internet uplink, so nothing in <head>
+         on a local network with no internet uplink, so nothing in <head>
          can depend on an external URL. SVG favicons are supported by every
          modern browser; no separate .ico fallback is bundled since this
          dashboard already assumes a reasonably current browser (it also
@@ -75,8 +75,8 @@
 
     <!-- Fonts/Icons are self-hosted from data/fonts/ via @font-face in
          style.css. No network requests — this device may only ever be
-         reachable over its own SoftAP with no internet uplink at all. -->
-    <link rel="stylesheet" href="css/style.css?v=3.1.7">
+         reachable on a local network with no internet uplink at all. -->
+    <link rel="stylesheet" href="css/style.css?v=3.2.0">
 </head>
 <body class="bg-[#000000] text-on-background font-body-md h-screen w-screen overflow-hidden flex relative tracking-wide">
 
@@ -93,8 +93,6 @@
                                  password has ever been set).
            3. #auth-login     — shown when setup_required: false (a password
                                  exists; this browser has no valid session).
-         AP mode does NOT skip this overlay — the gatekeeper is enforced
-         identically over Wi-Fi STA and the SoftAP (see task_network.cpp).
     -->
     <div id="auth-overlay" role="dialog" aria-modal="true" aria-label="Device authentication" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-xl">
 
@@ -343,15 +341,9 @@
                     <div class="absolute inset-0 bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
                     <span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest flex items-center gap-1"><span class="material-symbols-outlined text-[16px]" data-icon="wifi"></span> <span class="hidden sm:inline">Uplink Status</span></span>
                     <div class="font-data-num text-[16px] md:text-data-num text-white" id="dash-rssi">-- dBm</div>
-                    <!-- Fix (gap #2): the device already broadcasts wifi_status
-                         ("connected" | "ap_mode") in every vitals frame, but
-                         nothing in the UI surfaced it — someone on the
-                         HyGrow-Setup fallback AP had no way to tell from this
-                         dashboard. updateVitals() in app.js toggles both the
-                         text and the warning color. -->
                     <div class="font-label-sm text-label-sm hidden items-center gap-1" id="dash-wifi-mode" aria-live="polite">
                         <span class="material-symbols-outlined text-[14px]" data-icon="warning"></span>
-                        <span id="dash-wifi-mode-text">Setup network</span>
+                        <span id="dash-wifi-mode-text">Wi-Fi disconnected</span>
                     </div>
                 </div>
                 <div class="liquid-glass rounded-3xl p-5 md:p-6 flex flex-col gap-2 relative overflow-hidden group">
@@ -710,7 +702,7 @@
             <div class="flex flex-col gap-8 pb-12">
 
                 <!-- ACCESS: who can reach the device and how. Network
-                     Settings (Wi-Fi + SoftAP recovery) and Change Password
+                     Settings (Wi-Fi) and Change Password
                      (dashboard admin auth) are both "how you get in" concerns,
                      grouped together for the first time — previously these
                      were adjacent only by coincidence of column order. Both
@@ -720,9 +712,10 @@
                 <div class="flex flex-col gap-4">
                     <h3 class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest">Access</h3>
                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+                    <p id="settings-app-pairing-note" class="hidden text-on-surface-variant">Manage Wi-Fi and device ownership with Bluetooth in the HyGrow app.</p>
                     <div id="settings-network-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
                         <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Network Settings</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Configure device network connection (Wi-Fi).</p>
+                        <p class="text-on-surface-variant text-body-md mb-2">Configure Wi-Fi for a legacy board.</p>
                         <div class="flex flex-col gap-2">
                             <label class="font-label-md text-on-surface-variant" for="cfg-wifi-ssid">SSID</label>
                             <input id="cfg-wifi-ssid" maxlength="32" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Network Name" type="text"/>
@@ -736,17 +729,6 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-ap-pass">SoftAP Recovery Password</label>
-                            <div class="hg-secret-field">
-                                <input id="cfg-ap-pass" maxlength="64" autocomplete="off" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Leave blank to keep current password" type="password"/>
-                                <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-ap-pass" data-saved-password="recovery" aria-label="Show SoftAP Recovery Password">
-                                    <span class="material-symbols-outlined" data-icon="visibility"></span>
-                                </button>
-                            </div>
-                            <p class="font-label-sm text-label-sm text-on-surface-variant">Password for the "HyGrow-Setup" recovery network the device falls back to if Wi-Fi fails. Minimum 8 characters. Leave blank to keep the current one.</p>
-                        </div>
-                        <p id="cfg-ap-pass-error" role="alert" class="hidden font-label-sm text-label-sm text-error"></p>
                         <!-- Client-side form validation: an empty SSID can't be
                              connected to. Mirrors the #cfg-pass-error pattern
                              below. The real boundary is server-side
@@ -1227,11 +1209,11 @@
     </main>
 
     <!-- Load Local Modular Scripts -->
-    <script src="js/charts.js?v=3.1.7"></script>
-    <script src="js/terminal.js?v=3.1.7"></script>
-    <script src="js/telemetry-view.js?v=3.1.7"></script>
+    <script src="js/charts.js?v=3.2.0"></script>
+    <script src="js/terminal.js?v=3.2.0"></script>
+    <script src="js/telemetry-view.js?v=3.2.0"></script>
     <script src="js/qrcode.js"></script>
-    <script src="js/app.js?v=3.1.7"></script>
+    <script src="js/app.js?v=3.2.0"></script>
 
 </body>
 </html>

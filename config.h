@@ -34,7 +34,7 @@
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
-#error "secrets.h is missing. Copy example.secrets.h to secrets.h in the project root and fill in your own WiFi/AP/admin/Firebase credentials before building — see example.secrets.h for what's required. There is no fallback: this firmware will not compile without it."
+#error "secrets.h is missing. Copy example.secrets.h to secrets.h and set the required board configuration."
 #endif
 
 // Every FALLBACK_* macro below MUST already be defined by secrets.h — none
@@ -46,9 +46,6 @@
 #endif
 #ifndef FALLBACK_WIFI_PASS
 #error "secrets.h is missing FALLBACK_WIFI_PASS — see example.secrets.h."
-#endif
-#ifndef FALLBACK_AP_PASS
-#error "secrets.h is missing FALLBACK_AP_PASS — see example.secrets.h."
 #endif
 #ifndef FALLBACK_ADMIN_PASS
 #error "secrets.h is missing FALLBACK_ADMIN_PASS — see example.secrets.h. Set it to \"\" explicitly if you want the device to boot Unconfigured (Set Password modal) rather than omitting it."
@@ -81,13 +78,10 @@
 #define DEFAULT_ADMIN_PASS FALLBACK_ADMIN_PASS                   // [NVS] admin_pass (auth namespace) — "" = unconfigured
 #define SERIAL_BAUD_RATE 115200                                  // compile-time only
 
-// ---------- WiFi / AP fallback ----------
+// ---------- Wi-Fi ----------
 #define DEFAULT_STA_TIMEOUT_MS 15000                       // compile-time
-#define DEFAULT_AP_SSID "HyGrow-Setup"                     // compile-time
-#define DEFAULT_AP_PASSWORD FALLBACK_AP_PASS               // [NVS] ap_pass (min 8 chars)
 #define DEFAULT_WIFI_SSID FALLBACK_WIFI_SSID               // [NVS] wifi_ssid
 #define DEFAULT_WIFI_PASS FALLBACK_WIFI_PASS               // [NVS] wifi_pass
-#define DEFAULT_AP_PASS DEFAULT_AP_PASSWORD                // [NVS] ap_pass
 #define DEFAULT_FB_API_KEY FALLBACK_FIREBASE_API_KEY       // [NVS] fb_api
 #define DEFAULT_FB_PROJECT FALLBACK_FIREBASE_PROJECT_ID    // [NVS] fb_proj
 #define DEFAULT_FB_EMAIL FALLBACK_FIREBASE_USER_EMAIL      // [NVS] fb_email
@@ -212,15 +206,5 @@ static constexpr bool DEFAULT_SENSOR_ENABLED[S_COUNT] = {
 static_assert(S_COUNT == 6, "S_COUNT must stay in sync with SensorID enum");
 static_assert(sizeof(DEFAULT_SENSOR_ENABLED) / sizeof(DEFAULT_SENSOR_ENABLED[0]) == S_COUNT,
               "DEFAULT_SENSOR_ENABLED must have exactly S_COUNT entries");
-
-// FALLBACK_AP_PASS now comes ONLY from secrets.h (no config.h fallback
-// underneath it any more — see the "Required secrets.h" block above), so a
-// value that's too short is no longer caught by anything else. WiFi.softAP()
-// (task_network.cpp) silently fails to start a WPA2 AP for any non-empty
-// password under 8 characters, which would only surface on hardware as "the
-// SoftAP recovery network never appears" — exactly the kind of failure this
-// whole secrets.h change is meant to catch at compile time instead.
-static_assert(sizeof(FALLBACK_AP_PASS) - 1 == 0 || sizeof(FALLBACK_AP_PASS) - 1 >= 8,
-              "FALLBACK_AP_PASS in secrets.h must be empty (\"\", open network) or at least 8 characters (WPA2 minimum) — a shorter non-empty password makes WiFi.softAP() fail silently at runtime.");
 
 #endif // HYGROW_CONFIG_H

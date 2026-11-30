@@ -81,7 +81,7 @@ const SETTINGS_GROUPS = {
     timing: { card: 'settings-timing-card', save: 'btn-save-intervals' }
 };
 const SETTINGS_FIELDS = {
-    network: { 'cfg-wifi-ssid': 'wifi_ssid', 'cfg-wifi-pass': 'wifi_pass', 'cfg-ap-pass': 'ap_pass' },
+    network: { 'cfg-wifi-ssid': 'wifi_ssid', 'cfg-wifi-pass': 'wifi_pass' },
     cloud: { 'cfg-fb-proj': 'fb_proj', 'cfg-fb-api': 'fb_api', 'cfg-fb-email': 'fb_email', 'cfg-fb-pass': 'fb_pass', 'cfg-fb-col': 'fb_col' },
     timing: { 'cfg-int-read': 'int_read', 'cfg-int-ws': 'int_ws', 'cfg-int-vit': 'int_vit', 'cfg-int-fb': 'int_fb' }
 };
@@ -95,7 +95,7 @@ function isSettingsGroupDirty(group) {
         const input = document.getElementById(id);
         if (!input) return false;
         const current = String(hasConfigSnapshot ? (globalConfigCache[fields[id]] ?? '') : (input.defaultValue ?? ''));
-        const blankKeepsSecret = ['cfg-wifi-pass', 'cfg-ap-pass', 'cfg-fb-pass'].includes(id) && input.value === '';
+        const blankKeepsSecret = ['cfg-wifi-pass', 'cfg-fb-pass'].includes(id) && input.value === '';
         return input.value !== current && !blankKeepsSecret;
     });
     return fieldChanged || (group === 'cloud' && fbEnabledDirty);
@@ -138,7 +138,7 @@ function discardSettingsGroup(group) {
             document.getElementById('btn-discard-fb-enabled')?.classList.add('hidden');
             validateFirebaseForm();
         }
-        if (group === 'network') { validateWifiForm(); validateApPassField(); }
+        if (group === 'network') validateWifiForm();
     }
     updateUnsavedChanges();
 }
@@ -1204,19 +1204,14 @@ function updateVitals(msg) {
     let m = Math.floor(u % 3600 / 60);
     document.getElementById('dash-uptime').innerText = `${d}d ${h}h ${m}m`;
 
-    // Fix (gap #2): surface wifi_status ("connected" | "ap_mode") — the
-    // backend has always sent this, but nothing read it, so a user on the
-    // HyGrow-Setup fallback AP had no way to tell from the dashboard.
-    const wifiModeEl = document.getElementById('dash-wifi-mode');
-    const wifiModeTextEl = document.getElementById('dash-wifi-mode-text');
-    if (wifiModeEl && wifiModeTextEl) {
-        const onFallbackAp = msg.wifi_status === 'ap_mode';
-        wifiModeEl.classList.toggle('hidden', !onFallbackAp);
-        wifiModeEl.classList.toggle('flex', onFallbackAp);
-        wifiModeEl.classList.toggle('text-error', onFallbackAp);
-        if (onFallbackAp) {
-            wifiModeTextEl.innerText = 'On setup network — go to Settings → Network to connect Wi-Fi';
-        }
+    const wifiMode = document.getElementById('dash-wifi-mode');
+    const wifiText = document.getElementById('dash-wifi-mode-text');
+    const disconnected = msg.wifi_status === 'disconnected' || msg.wifi_status === 'pairing';
+    if (wifiMode && wifiText) {
+        wifiMode.classList.toggle('hidden', !disconnected);
+        wifiMode.classList.toggle('flex', disconnected);
+        wifiMode.classList.toggle('text-error', disconnected);
+        wifiText.innerText = msg.wifi_status === 'pairing' ? 'Bluetooth setup is open' : 'Wi-Fi disconnected';
     }
 
     // Fix (gap #3): surface Firebase/Firestore upload health
@@ -1608,27 +1603,6 @@ function validateWifiForm() {
     return !problem;
 }
 
-// Validates the optional SoftAP recovery password field. Blank means "leave
-// the current one unchanged" (never a problem — this mirrors how
-// cfg-wifi-pass/cfg-fb-pass work, since passwords are never sent back down
-// from the device, so there's nothing to show as "current"). Only a
-// non-empty value under 8 characters is a problem, matching the server-side
-// WPA2 minimum enforced in save_wifi (command_handlers.cpp).
-function validateApPassField() {
-    const apPassEl = document.getElementById('cfg-ap-pass');
-    const err = document.getElementById('cfg-ap-pass-error');
-    if (!apPassEl) return true;
-    const val = apPassEl.value;
-    const problem = val.length > 0 && val.length < 8;
-    apPassEl.classList.toggle('border-error', problem);
-    apPassEl.classList.toggle('text-error', problem);
-    if (err) {
-        err.innerText = 'SoftAP recovery password must be at least 8 characters.';
-        err.classList.toggle('hidden', !problem);
-    }
-    return !problem;
-}
-
 function validateFirebaseForm() {
     const projEl = document.getElementById('cfg-fb-proj');
     const err = document.getElementById('cfg-fb-error');
@@ -1655,7 +1629,7 @@ function updateConfigForm(msg) {
             const el = document.getElementById(id);
             if (!el) return;
             const oldValue = String(hasConfigSnapshot ? (globalConfigCache[key] ?? '') : (el.defaultValue ?? ''));
-            const blankKeepsSecret = ['cfg-wifi-pass', 'cfg-ap-pass', 'cfg-fb-pass'].includes(id) && el.value === '';
+            const blankKeepsSecret = ['cfg-wifi-pass', 'cfg-fb-pass'].includes(id) && el.value === '';
             if (el.value !== oldValue && !blankKeepsSecret) draftFields.add(id);
         });
     });
@@ -1665,6 +1639,11 @@ function updateConfigForm(msg) {
     }
     const account = document.getElementById('cfg-fb-email');
     if (account) account.placeholder = msg.fb_auto_email || 'Created automatically when blank';
+    const appProvisioned = msg.app_provisioned === true;
+    for (const id of ['settings-network-card', 'settings-cloud-card']) {
+        document.getElementById(id)?.classList.toggle('hidden', appProvisioned);
+    }
+    document.getElementById('settings-app-pairing-note')?.classList.toggle('hidden', !appProvisioned);
     globalConfigCache = msg; // Cache for CSV export
     hasConfigSnapshot = true;
 
@@ -1678,7 +1657,6 @@ function updateConfigForm(msg) {
     // Re-run form validation now that fresh values landed in these fields —
     // same reasoning as the pin-field re-validation below.
     if (typeof validateWifiForm === 'function') validateWifiForm();
-    if (typeof validateApPassField === 'function') validateApPassField();
     if (typeof validateFirebaseForm === 'function') validateFirebaseForm();
 
     // Note: raw pH offset/slope and TDS K-factor are no longer shown as
@@ -2457,11 +2435,6 @@ document.addEventListener('DOMContentLoaded', () => {
         wifiSsidInput.addEventListener('input', validateWifiForm);
         wifiSsidInput.addEventListener('change', validateWifiForm);
     }
-    const apPassInput = document.getElementById('cfg-ap-pass');
-    if (apPassInput) {
-        apPassInput.addEventListener('input', validateApPassField);
-        apPassInput.addEventListener('change', validateApPassField);
-    }
     const fbProjInput = document.getElementById('cfg-fb-proj');
     if (fbProjInput) {
         fbProjInput.addEventListener('input', validateFirebaseForm);
@@ -2471,38 +2444,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnSaveWifi = document.getElementById('btn-save-wifi');
     if(btnSaveWifi) {
         btnSaveWifi.addEventListener('click', () => {
-            if (!validateWifiForm() || !validateApPassField()) return;
-            const apPassEl = document.getElementById('cfg-ap-pass');
-            const rawApPass = apPassEl ? apPassEl.value : '';
-            // Blank password fields retain saved values.
-            const newApPass = (rawApPass && rawApPass !== (globalConfigCache.ap_pass || '')) ? rawApPass : '';
-            const wifiPassEl = document.getElementById('cfg-wifi-pass');
-            const rawWifiPass = wifiPassEl ? wifiPassEl.value : '';
-            const newWifiPass = (rawWifiPass && rawWifiPass !== (globalConfigCache.wifi_pass || '')) ? rawWifiPass : '';
-            const payload = {
-                command: "save_wifi",
+            if (!validateWifiForm()) return;
+            const wifiPass = document.getElementById('cfg-wifi-pass');
+            sendCommand({
+                command: 'save_wifi',
                 ssid: document.getElementById('cfg-wifi-ssid').value,
-                pass: newWifiPass
-            };
-            if (newApPass) payload.ap_pass = newApPass; // omit entirely when blank — server keeps the current one
-            sendCommand(payload).then(() => {
-                btnSaveWifi.innerText = "Saved!";
-                setTimeout(() => { btnSaveWifi.innerText = "Update Network"; }, 2000);
-                if (wifiPassEl) wifiPassEl.value = '';
-                if (apPassEl) apPassEl.value = ''; // never leave a saved password sitting in the field
+                pass: wifiPass?.value || ''
+            }).then(() => {
+                btnSaveWifi.innerText = 'Saved!';
+                setTimeout(() => { btnSaveWifi.innerText = 'Update Network'; }, 2000);
+                if (wifiPass) wifiPass.value = '';
                 updateUnsavedChanges();
-                // Fix (gap #6): if the new credentials are wrong, the device
-                // safely falls back to its HyGrow-Setup SoftAP after ~15s
-                // (see initNetworkTask() in task_network.cpp) — but this
-                // browser tab has no way to follow it there, since its IP
-                // changes. Tell the user what to do before they're staring at
-                // a dead "OFFLINE" indicator with no explanation. If the AP
-                // password was just changed too, say so explicitly — the OLD
-                // one won't get them back into the recovery network anymore.
-                const apPassNote = newApPass
-                    ? "\n\nNote: you also just changed the SoftAP recovery password — use the NEW one, not the old one, when reconnecting."
-                    : "";
-                confirmReboot("Wi-Fi credentials saved. The ESP32 must reboot to connect with the new credentials. Reboot now?\n\nIf these credentials turn out to be wrong, the device will automatically fall back to its own \"HyGrow-Setup\" Wi-Fi network after about 15 seconds — reconnect to that network and browse to 192.168.4.1 to try again." + apPassNote, sendReboot);
+                confirmReboot('Wi-Fi settings saved. Reboot to connect with them?', sendReboot);
             }).catch((err) => {
                 btnSaveWifi.innerText = 'Not saved — ' + (err && err.message ? err.message : 'error');
                 setTimeout(() => { btnSaveWifi.innerText = "Update Network"; }, 3000);

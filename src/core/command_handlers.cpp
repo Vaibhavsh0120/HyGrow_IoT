@@ -30,6 +30,7 @@
 //     unit mistake, not a real calibration fluid).
 // ----------------------------------------------------------------------------
 #include "task_network.h"
+#include "device_pairing.h"
 #include "task_network_internal.h"
 #include "state.h"
 #include "pin_safety.h"
@@ -201,8 +202,7 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         // Web Doctor admins. Send only the requested password to that client.
         const String field = doc["field"] | "";
         JsonDocument reply;
-        if (field == "wifi") reply["password"] = currentConfig.wifi_pass;
-        else if (field == "recovery") reply["password"] = currentConfig.ap_pass;
+        if (field == "wifi" && !pairingEnabled()) reply["password"] = currentConfig.wifi_pass;
         else if (field == "admin") reply["password"] = auth_read_password();
         else if (field == "firebase") reply["password"] = firebaseSavedPassword();
         else
@@ -219,69 +219,37 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
     }
     else if (cmd == "save_wifi")
     {
-        String ssid = doc["ssid"] | "";
-        // An empty SSID can't usefully be connected to — this used to save
-        // silently and only surface ~15s after the next reboot as a
-        // confusing SoftAP fallback with no explanation on this screen.
-        // Reject it here, before it ever reaches currentConfig/NVS.
-        if (ssid.length() == 0)
+        if (pairingEnabled())
         {
-            webLog(0, LOG_ERR, "save_wifi rejected: SSID cannot be empty.");
-            sendCmdAck(client, cmd, false, "Wi-Fi network name (SSID) cannot be empty.");
+            sendCmdAck(client, cmd, false, "Change Wi-Fi in HyGrow Settings using Bluetooth.");
             return;
         }
-
-        // AP fallback password ("ap_pass") is optional in this payload —
-        // an empty/absent "ap_pass" key means "leave it unchanged", which
-        // lets the frontend always send ssid/pass without forcing the AP
-        // password field to be re-entered on every Wi-Fi save. Only
-        // validate it when the user is actually changing it: WPA2 requires
-        // an 8+ character PSK, so a shorter one would leave the recovery
-        // SoftAP unreachable (or silently open) after the next reboot.
-        bool changingApPass = doc["ap_pass"].is<const char *>() && String((const char *)doc["ap_pass"]).length() > 0;
-        String apPass = changingApPass ? String((const char *)doc["ap_pass"]) : "";
-        if (changingApPass && apPass.length() < 8)
+        const String ssid = doc["ssid"] | "";
+        const String pass = doc["pass"] | "";
+        if (!ssid.length() || ssid.length() >= sizeof(currentConfig.wifi_ssid) ||
+            pass.length() >= sizeof(currentConfig.wifi_pass) || (pass.length() && pass.length() < 8))
         {
-            webLog(0, LOG_ERR, "save_wifi rejected: AP password too short.");
-            sendCmdAck(client, cmd, false, "SoftAP recovery password must be at least 8 characters.");
+            sendCmdAck(client, cmd, false, "Enter a valid Wi-Fi name and optional password.");
             return;
         }
-
-        // Wi-Fi password ("pass") is the SAME "empty = leave unchanged"
-        // pattern as ap_pass just above. The field is a `type="password"`
-        // input the device never echoes a saved secret back into (see
-        // broadcastConfig() / updateConfigForm() in app.js), so it always
-        // LOOKS empty right after a page load or any config refresh — with
-        // no guard here, clicking "Update Network" to change only the SSID
-        // (or after any refresh repopulated the form) silently overwrote a
-        // perfectly good saved Wi-Fi password with "", which then only
-        // surfaces as a mysterious connect failure on the next reboot. An
-        // open/no-password network is set by first blanking it, saving,
-        // then genuinely leaving it empty on save — the two are
-        // indistinguishable from an empty field alone, so this matches
-        // ap_pass's existing rule: to actually clear it, use a dedicated
-        // "forget/clear password" affordance rather than an empty field
-        // silently doing so on every unrelated save.
-        bool changingWifiPass = doc["pass"].is<const char *>() && String((const char *)doc["pass"]).length() > 0;
-
         strlcpy(currentConfig.wifi_ssid, ssid.c_str(), sizeof(currentConfig.wifi_ssid));
-        if (changingWifiPass)
-            strlcpy(currentConfig.wifi_pass, ((const char *)doc["pass"]), sizeof(currentConfig.wifi_pass));
-        if (changingApPass)
-            strlcpy(currentConfig.ap_pass, apPass.c_str(), sizeof(currentConfig.ap_pass));
+        if (pass.length()) strlcpy(currentConfig.wifi_pass, pass.c_str(), sizeof(currentConfig.wifi_pass));
         if (!state_save())
         {
-            webLog(0, LOG_ERR, "save_wifi: state_save() failed — settings may not be fully persisted.");
-            sendCmdAck(client, cmd, false, "Failed to save. Device storage may be full or corrupted.");
+            sendCmdAck(client, cmd, false, "Failed to save network settings.");
             return;
         }
         broadcastConfig();
-        webLog(0, LOG_INFO, changingApPass ? "WiFi config + AP recovery password saved. Reboot to apply."
-                                            : "WiFi config saved. Reboot to apply.");
+        webLog(0, LOG_INFO, "Wi-Fi settings saved. Reboot to apply.");
         sendCmdAck(client, cmd, true);
     }
     else if (cmd == "pairing")
     {
+        if (pairingEnabled())
+        {
+            sendCmdAck(client, cmd, false, "Manage device pairing in the HyGrow app.");
+            return;
+        }
         const JsonVariantConst argument = doc["argument"];
         const char *value = argument | "";
         if ((!argument.isNull() && argument.as<JsonString>().size() != strlen(value)) ||
@@ -290,6 +258,11 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
     }
     else if (cmd == "save_firebase")
     {
+        if (pairingEnabled())
+        {
+            sendCmdAck(client, cmd, false, "This board receives its cloud identity from HyGrow pairing.");
+            return;
+        }
         String projectId = doc["proj"] | "";
         // Only validate a non-empty project ID — an empty one is how a user
         // clears/disables Firebase provisioning, which stays allowed (the
@@ -1038,6 +1011,11 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
     }
     else if (cmd == "test_firebase")
     {
+        if (pairingEnabled())
+        {
+            sendCmdAck(client, cmd, pairingCloudReady(), pairingCloudReady() ? "" : "No successful cloud upload yet.");
+            return;
+        }
         // Keep AsyncTCP callbacks free of HTTPS waits. The cloud worker
         // returns the usual acknowledgement through firebaseNetworkLoop().
         if (!firebaseRequestTest(client->id()))

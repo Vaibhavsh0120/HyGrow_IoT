@@ -2,6 +2,7 @@
 #include "task_network.h" // wsBroadcastLog() — see the comment on webLog() below for why
 #include "task_network_internal.h"
 #include <Preferences.h>
+#include "device_pairing.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <esp_partition.h> // esp_partition_find_first() — [FS DIAG] block in state_init()
@@ -334,7 +335,7 @@ void state_init()
   // WiFi
   loadStr(prefs, "wifi_ssid", currentConfig.wifi_ssid, sizeof(currentConfig.wifi_ssid), DEFAULT_WIFI_SSID);
   loadStr(prefs, "wifi_pass", currentConfig.wifi_pass, sizeof(currentConfig.wifi_pass), DEFAULT_WIFI_PASS);
-  loadStr(prefs, "ap_pass", currentConfig.ap_pass, sizeof(currentConfig.ap_pass), DEFAULT_AP_PASS);
+  if (prefs.isKey("ap_pass")) prefs.remove("ap_pass");
 
   // Firebase
   loadStr(prefs, "fb_api", currentConfig.fb_api_key, sizeof(currentConfig.fb_api_key), DEFAULT_FB_API_KEY);
@@ -527,13 +528,25 @@ bool state_device_account(const char *project, const char *hardwareId, char (&em
   return ok;
 }
 
+bool state_clear_wifi()
+{
+  // Persist explicit empty values so legacy build defaults remain superseded.
+  prefs.putString("wifi_ssid", "");
+  prefs.putString("wifi_pass", "");
+  if (prefs.getString("wifi_ssid", "missing").length() ||
+      prefs.getString("wifi_pass", "missing").length()) return false;
+  currentConfig.wifi_ssid[0] = '\0';
+  currentConfig.wifi_pass[0] = '\0';
+  if (prefs.isKey("ap_pass")) prefs.remove("ap_pass");
+  return true;
+}
+
 bool state_save()
 {
   bool ok = true;
 
   ok &= prefs.putString("wifi_ssid", currentConfig.wifi_ssid) > 0 || strlen(currentConfig.wifi_ssid) == 0;
   ok &= prefs.putString("wifi_pass", currentConfig.wifi_pass) > 0 || strlen(currentConfig.wifi_pass) == 0;
-  ok &= prefs.putString("ap_pass", currentConfig.ap_pass) > 0 || strlen(currentConfig.ap_pass) == 0;
 
   ok &= prefs.putString("fb_api", currentConfig.fb_api_key) > 0 || strlen(currentConfig.fb_api_key) == 0;
   ok &= prefs.putString("fb_proj", currentConfig.fb_project) > 0 || strlen(currentConfig.fb_project) == 0;
@@ -596,13 +609,15 @@ bool state_save()
 // ---------- Factory reset ----------
 void state_factory_reset()
 {
+  if (pairingEnabled() && !pairingClearOwnership())
+  {
+    webLog(0, LOG_ERR, "Factory reset could not clear ownership.");
+    return;
+  }
   prefs.clear();
   prefs.end();
-  // Factory reset means "wipe everything, including the admin password" —
-  // unlike auth_reset() (BOOT button 10s hold), which deliberately leaves
-  // Wi-Fi/sensors/calibration alone and only clears auth. A full factory
-  // reset has no such carve-out: also clear the separate auth namespace so
-  // the device comes back up fully "Unconfigured" on both fronts.
+  // Factory reset clears calibration as well as the dashboard login.
+  // Persistent board identity and the monotonic reset counter are separate.
   authPrefs.begin(AUTH_NVS_NS, false);
   authPrefs.clear();
   authPrefs.end();
@@ -615,7 +630,7 @@ void state_factory_reset()
 // ============================================================================
 // There is exactly one account. The username is hardcoded to "admin" in the
 // WS auth handler (auth.cpp) and is never stored anywhere — only the
-// password (plaintext, by design: this is a LAN/SoftAP-only local appliance
+// password (plaintext, by design: this is a LAN-only local appliance
 // with a single owner, not a multi-tenant networked service) and a random
 // session token live in NVS, in their own namespace (see the comment on the
 // declarations in state.h for why that separation matters).
@@ -704,15 +719,23 @@ bool auth_check_password(const String &candidate)
   return diff == 0;
 }
 
-void auth_set_password(const String &newPass)
+bool auth_store_password(const String &newPass)
 {
+  if (newPass.isEmpty() || newPass.length() >= sizeof(s_adminPass) ||
+      authPrefs.putString("admin_pass", newPass) != newPass.length())
+    return false;
   strncpy(s_adminPass, newPass.c_str(), sizeof(s_adminPass) - 1);
   s_adminPass[sizeof(s_adminPass) - 1] = '\0';
-  authPrefs.putString("admin_pass", s_adminPass);
   // A password change/first-time-set invalidates any previously issued
   // session token — old browser sessions must re-authenticate against the
   // new password rather than silently staying logged in on the old one.
   auth_issue_token();
+  return true;
+}
+
+void auth_set_password(const String &newPass)
+{
+  auth_store_password(newPass);
 }
 
 bool auth_check_token(const String &candidate)
@@ -722,9 +745,7 @@ bool auth_check_token(const String &candidate)
   return candidate.equals(s_sessionToken);
 }
 
-// BOOT button 10-second hold — wipes ONLY the admin password + session
-// token. Wi-Fi, sensors, pins, and calibration are untouched: this call
-// never goes near the "hygrow" namespace/currentConfig at all.
+// Reset the local dashboard login and expire every open session.
 void auth_reset()
 {
   authPrefs.remove("admin_pass");

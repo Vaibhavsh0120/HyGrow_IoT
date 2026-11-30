@@ -24,13 +24,12 @@
 #define FALLBACK_WIFI_SSID "YOUR_WIFI_SSID"
 #define FALLBACK_WIFI_PASS "YOUR_WIFI_PASSWORD"
 
-// --- SoftAP Recovery Password ---
-// The password required to connect to the "HyGrow-Setup" network when STA
-// fails. Must be empty ("", open network) or 8+ characters — WiFi.softAP()
-// silently fails to start a WPA2 AP for anything shorter, and config.h's
-// static_assert on FALLBACK_AP_PASS will refuse to compile if this is
-// non-empty and under 8 characters.
-#define FALLBACK_AP_PASS "hygrowadmin"
+// --- Bluetooth setup on an enrolled board ---
+// Use the same unique device ID and 32-byte key as the backend enrollment.
+// Leave all three empty for a legacy board that already has Wi-Fi configured.
+#define HYGROW_SETUP_DEVICE_ID ""
+#define HYGROW_SETUP_BOOTSTRAP_KEY_HEX ""
+#define HYGROW_SETUP_API_URL ""
 
 // --- Web Doctor Admin Password (single-owner login) ---
 // Fallback ONLY: used on first boot (blank NVS) or after the BOOT-button

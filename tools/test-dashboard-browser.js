@@ -39,7 +39,6 @@ fs.mkdirSync(output, { recursive: true });
         await page.setViewportSize({width:390,height:844});
         for (const [field, label, id] of [
             ['wifi','Wi-Fi Password','cfg-wifi-pass'],
-            ['recovery','SoftAP Recovery Password','cfg-ap-pass'],
             ['admin','Current Password','cfg-pass-current'],
             ['firebase','Firebase Password','cfg-fb-pass'],
         ]) {

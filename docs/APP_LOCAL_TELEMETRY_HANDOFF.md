@@ -70,9 +70,8 @@ cryptographic device authentication.
 `deviceId` preserves the configured Firestore document ID. If empty, it falls
 back to `hardwareId`. Configure unique device IDs across physical boards.
 Do not treat `hardwareId` as a human-readable name. Discovery resolves the
-current address for every reply, including DHCP changes. On `HyGrow-Setup`,
-the reply advertises the AP address, normally `192.168.4.1`, even if the board
-also has a station connection.
+current station address for every reply, including DHCP changes. UDP and the
+public `/status` route are for legacy, unenrolled boards.
 
 ## 2. Read the latest sample
 
@@ -211,9 +210,9 @@ new fields without weakening owner/device access restrictions.
 - **Wi-Fi with no internet:** keep local sockets/HTTP bound to Wi-Fi when the
   operating system prefers cellular for internet traffic. Both devices must
   remain on the same reachable subnet; guest isolation, a VPN or router
-  broadcast filtering can prevent discovery. Keep a known-IP entry path for
-  those networks. The board's boot-time recovery AP is `HyGrow-Setup` when it
-  cannot join its saved Wi-Fi; the app can connect to it and read `/status`.
+  broadcast filtering can prevent discovery. Enrolled boards use Bonjour
+  `_hygrow._tcp` and an encrypted status exchange. A disconnected board
+  uses Bluetooth for Wi-Fi recovery.
 - **iOS/iPadOS:** add `NSLocalNetworkUsageDescription` and handle permission
   denial. Custom UDP broadcast requires the networking multicast entitlement
   in the signed app. See [Apple's local network privacy guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
