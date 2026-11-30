@@ -662,7 +662,9 @@ int sendTelemetry(Credentials &record, const SavedTelemetry &reading)
     JsonDocument inner, request;
     inner["ownershipEpoch"] = record.ownershipEpoch;
     inner["capturedAt"] = reading.capturedAt;
-    writeTelemetryJson(inner["status"].to<JsonObject>(), reading.snapshot, reading.recordedUptime);
+    JsonObject status = inner["status"].to<JsonObject>();
+    writeTelemetryJson(status, reading.snapshot, reading.recordedUptime);
+    status["uploadIntervalMs"] = currentConfig.interval_cloud_ms;
     if (inner.overflowed()) return 0;
     const String payload = jsonString(inner);
     request["deviceId"] = s_deviceId;

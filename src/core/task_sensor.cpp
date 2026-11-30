@@ -9,11 +9,8 @@
  *      Wire.begin()/timeouts/probing itself; it assumes the bus is already
  *      live by the time sensor_lux_init() runs.
  *   2. Startup validation: each enabled sensor gets up to 5 read attempts
- *      before the task commits to it being "live". A sensor that fails all
- *      5 boot attempts is auto-disabled (sensor_enabled[] -> false) and
- *      persisted, so a genuinely unwired/dead sensor doesn't spam "read
- *      failed" into the web terminal forever. Its pin assignment is left
- *      untouched — auto-disable only ever flips the enabled flag.
+ *      before recording initial health. Sensors that fail stay enabled so
+ *      a later successful reading restores them without changing settings.
  *   3. The steady-state read loop.
  *   4. The WS2812 status LED, updated every read cycle to reflect live
  *      sensor health: LED off when every enabled sensor is healthy, the
@@ -33,13 +30,14 @@
 
 static volatile bool s_kick = false;
 static bool s_initialized = false;
+static bool s_lightReady = false;
+static uint32_t s_lastLightInit = 0;
 
 // BH1750 default I2C address (ADDR pin low/floating). Used only for the
 // bounded presence probe below, before we hand off to the BH1750 library.
 #define BH1750_PROBE_ADDR 0x23
 
-// Number of boot-time read attempts before an enabled-but-unresponsive
-// sensor is auto-disabled. Kept small so a genuinely missing sensor doesn't
+// Number of boot-time read attempts. Kept small so a missing sensor doesn't
 // meaningfully delay the rest of boot, but large enough to ride out a
 // sensor's normal warm-up/first-read jitter (e.g. DHT22's ~2s duty cycle).
 #define STARTUP_RETRY_COUNT 5
@@ -226,20 +224,6 @@ static void markErr(SensorID id, const char *msg)
   currentSensors.last_err[id][sizeof(currentSensors.last_err[id]) - 1] = '\0';
 }
 
-// Disables a sensor in currentConfig (sensor_enabled[id] -> false), persists
-// it, and logs why. Called only when a sensor fails every startup validation
-// attempt. Deliberately leaves the sensor's pin assignment(s) untouched —
-// sensor_enabled[] is the only on/off switch in this firmware, so the pin
-// stays visible/correct in the UI for whenever the wiring gets fixed.
-static void autoDisable(SensorID id, const char *name)
-{
-  currentConfig.sensor_enabled[id] = false;
-  webLog(1, LOG_WARN, String(name) + " failed " + String(STARTUP_RETRY_COUNT) +
-                           " startup read attempts — automatically disabled for this session. " +
-                           "Re-enable from the Web UI once wiring is fixed and the device is rebooted.");
-  state_save();
-}
-
 // ----------------------------------------------------------------------------
 // I2C bus ownership
 // ----------------------------------------------------------------------------
@@ -280,7 +264,7 @@ static bool bringUpI2CAndProbeLight()
     // bus error) means nothing responded on that address.
     webLog(1, LOG_ERR, "BH1750 not detected on I2C (SDA: " + String(currentConfig.pin_lux_sda) +
                             ", SCL: " + String(currentConfig.pin_lux_scl) +
-                            "). Check wiring/pull-ups. Sensor disabled for this session.");
+                            "). Check wiring/pull-ups.");
     return false;
   }
 
@@ -292,9 +276,8 @@ static bool bringUpI2CAndProbeLight()
 // ----------------------------------------------------------------------------
 // For every sensor whose feature flag (sensor_enabled[]) is on, attempt up
 // to STARTUP_RETRY_COUNT reads. The first successful read commits the
-// sensor as live and moves on. Removable analog sensors can stay enabled
-// after failure so that a later reconnection recovers in the read loop.
-static void validateSensor(SensorID id, const char *name, bool (*readFn)(), bool autoDisableOnFailure = true)
+// sensor as live and moves on. A later successful read can recover it.
+static void validateSensor(SensorID id, const char *name, bool (*readFn)())
 {
   if (!currentConfig.sensor_enabled[id])
     return;
@@ -331,8 +314,6 @@ static void validateSensor(SensorID id, const char *name, bool (*readFn)(), bool
   if (progressLineShown)
     webLogProgressDone();
   markErr(id, "startup validation failed");
-  if (autoDisableOnFailure)
-    autoDisable(id, name);
 }
 
 static void initAllSensors()
@@ -372,23 +353,12 @@ static void initAllSensors()
   if (currentConfig.sensor_enabled[S_WL] && !sensorPinIsDemo(S_WL))
     sensor_wl_init();
 
-  // BH1750 is the one sensor with a reliable "is it actually wired up" probe
-  // at init time (I2C ACK on the bus) — see bringUpI2CAndProbeLight() above,
-  // which itself no-ops if the Light sensor is disabled. Skip the probe
-  // entirely while Light is in demo mode (a real I2C probe against the
-  // sentinel pins would only ever fail and auto-disable a sensor that was
-  // never meant to touch hardware in the first place). Run it first when not
-  // in demo mode; if nothing ACKed (and the sensor was enabled), disable it
-  // immediately rather than letting the 5x startup-validation loop below
-  // burn through retries on a device that was never there.
-  if (!sensorPinIsDemo(S_LIGHT))
+  s_lightReady = false;
+  if (currentConfig.sensor_enabled[S_LIGHT] && !sensorPinIsDemo(S_LIGHT))
   {
-    bool lightDetected = bringUpI2CAndProbeLight() && sensor_lux_init();
-    if (!lightDetected && currentConfig.sensor_enabled[S_LIGHT])
-    {
-      currentConfig.sensor_enabled[S_LIGHT] = false;
-      webLog(1, LOG_WARN, "BH1750 not found at boot — automatically disabled for this session. Re-enable from the Web UI once wiring is fixed and the device is rebooted.");
-    }
+    s_lightReady = bringUpI2CAndProbeLight() && sensor_lux_init();
+    s_lastLightInit = millis();
+    if (!s_lightReady) markErr(S_LIGHT, "sensor not found");
   }
 
   // 5x startup validation for every sensor that survived init with its
@@ -408,19 +378,19 @@ static void initAllSensors()
 
   if (!sensorPinIsDemo(S_TDS))
     validateSensor(S_TDS, "TDS", []() -> bool
-                   { float v; return sensor_tds_read(sensorPinIsDemo(S_WTEMP) ? 25.0f : currentSensors.water_temp_c, currentConfig.tds_k, v); }, false);
+                   { float v; return sensor_tds_read(sensorPinIsDemo(S_WTEMP) ? 25.0f : currentSensors.water_temp_c, currentConfig.tds_k, v); });
 
   if (!sensorPinIsDemo(S_PH))
     validateSensor(S_PH, "pH", []() -> bool
                    { float v; return sensor_ph_read(currentConfig.ph_offset, currentConfig.ph_slope, v); });
 
-  if (!sensorPinIsDemo(S_LIGHT))
+  if (s_lightReady)
     validateSensor(S_LIGHT, "BH1750 (Light)", []() -> bool
                    { float v; return sensor_lux_read(v); });
 
   if (!sensorPinIsDemo(S_WL))
     validateSensor(S_WL, "Water Level", []() -> bool
-                   { float v; return sensor_wl_read(v); }, false);
+                   { float v; return sensor_wl_read(v); });
 
   // Any sensor that WAS in demo mode still needs its first simulated
   // reading populated now, same as the all-demo early-return path above did
@@ -519,14 +489,20 @@ static void readAll()
   if (currentConfig.sensor_enabled[S_LIGHT] && !sensorPinIsDemo(S_LIGHT))
   {
     float lx = NAN;
-    if (sensor_lux_read(lx))
+    if (s_lightReady && sensor_lux_read(lx))
     {
       currentSensors.lux = lx;
       markOk(S_LIGHT);
     }
     else
     {
+      s_lightReady = false;
       markErr(S_LIGHT, "read failed");
+      if (millis() - s_lastLightInit >= 3000)
+      {
+        s_lastLightInit = millis();
+        s_lightReady = bringUpI2CAndProbeLight() && sensor_lux_init();
+      }
     }
   }
 
@@ -589,9 +565,8 @@ void sensorTaskLoop()
     for (int i = 0; i < S_COUNT; i++)
     {
       // Disabled/OFF sensors are skipped entirely — never counted, never
-      // shown on the LED, exactly like the rest of this codebase already
-      // treats them (autoDisable(), the Web UI, etc). Only a sensor that is
-      // both enabled AND currently erroring counts toward anything below.
+      // shown on the LED. Only a sensor that is enabled and had a read
+      // failure in this cycle contributes to the error pattern.
       if (!currentConfig.sensor_enabled[i])
       {
         continue;
