@@ -193,20 +193,22 @@ saved settings and pairing in NVS and the telemetry queue in LittleFS.
 
 ### Calibrate the water level
 
-From firmware 3.2.4, the app and Web Doctor show a water-level percentage
-after the real probe has been calibrated. Use its final mounted position
+The app and Web Doctor show a water-level percentage after the real probe has
+been calibrated. Use its final mounted position
 and the nutrient solution you normally run. Exposed-trace probes measure
 the wetted part of their sensing strip, so position it across the water-depth
 range you want to monitor. The displayed value estimates depth over the
 calibrated range.
 
-1. Connect the ESP32 by USB. Open a serial monitor at 115200 baud, for example
-   `pio device monitor --baud 115200 --echo --eol LF` from this directory.
-2. With the tank empty and the sensing strip dry, type `wl empty` and press Enter.
-3. Fill the tank to its normal full mark and wait for the water to settle.
-   Type `wl full` and press Enter. The board saves both readings and updates the dashboard.
-4. Use `wl status` to see the measured voltage and verify that the full mark
-   reads 100%. Check a known lower water level as well.
+1. In Web Doctor, open **Calibration → Water level**. The mobile app links
+   here from the water-level reading and the device actions in **Manage devices**.
+2. With the tank empty and the sensing strip dry, select **Capture empty**.
+3. Fill the tank to its normal full mark, wait for the water to settle, and
+   select **Capture full and save**.
+4. Check the water-level reading at the full mark and at a known lower level.
+
+The USB serial commands `wl empty`, `wl full` and `wl status` remain
+available at 115200 baud for calibration and diagnostics.
 
 If the two readings differ by less than 100 mV, check the probe position,
 switched 3.3 V supply, common ground and signal wire, then repeat the captures.

@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.4**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.5**, telemetry schema: **1**, discovery protocol: **1**.
 This handoff describes the firmware interfaces used by the HyGrow app.
 
 ## Message to the app developer
@@ -51,7 +51,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.4",
+  "firmwareVersion": "3.2.5",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -92,7 +92,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.4",
+  "firmwareVersion": "3.2.5",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -137,6 +137,7 @@ nonfinite numerical values also give null. DHT failure invalidates air
 temperature, humidity and VPD together. Handle zero as a valid number.
 An enabled real water-level probe that responds before calibration reports
 `waiting` with a null `wl_percent`. An open signal reports `failing`.
+Authenticated Web Doctor receives `wl_voltage_mv` even before calibration.
 
 Each sensor's `state` is `disabled`, `waiting`, `healthy` or `failing`.
 `simulated` distinguishes demo readings; demo readings still travel through

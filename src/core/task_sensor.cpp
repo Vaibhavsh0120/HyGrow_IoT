@@ -32,6 +32,71 @@ static volatile bool s_kick = false;
 static bool s_initialized = false;
 static bool s_lightReady = false;
 static uint32_t s_lastLightInit = 0;
+static float s_waterLevelFiltered = NAN;
+
+// One outstanding browser command. ADC reads and application of the saved
+// calibration stay on the sensor task, including when USB is connected.
+static portMUX_TYPE s_waterCalibrationMux = portMUX_INITIALIZER_UNLOCKED;
+static WaterCalibrationResult s_waterCalibration{};
+enum class WaterCommandState { Idle, Pending, Running, Complete };
+static WaterCommandState s_waterCommandState = WaterCommandState::Idle;
+
+bool requestWaterCalibration(uint32_t clientId, bool full)
+{
+  portENTER_CRITICAL(&s_waterCalibrationMux);
+  const bool accepted = s_waterCommandState == WaterCommandState::Idle;
+  if (accepted)
+  {
+    s_waterCalibration = {clientId, full, 0, nullptr};
+    s_waterCommandState = WaterCommandState::Pending;
+  }
+  portEXIT_CRITICAL(&s_waterCalibrationMux);
+  return accepted;
+}
+
+bool takeWaterCalibrationResult(WaterCalibrationResult &result)
+{
+  portENTER_CRITICAL(&s_waterCalibrationMux);
+  const bool complete = s_waterCommandState == WaterCommandState::Complete;
+  if (complete)
+  {
+    result = s_waterCalibration;
+    s_waterCommandState = WaterCommandState::Idle;
+  }
+  portEXIT_CRITICAL(&s_waterCalibrationMux);
+  return complete;
+}
+
+static bool processWaterCalibration(bool enabled)
+{
+  WaterCalibrationResult result{};
+  portENTER_CRITICAL(&s_waterCalibrationMux);
+  const bool pending = s_waterCommandState == WaterCommandState::Pending;
+  if (pending)
+  {
+    result = s_waterCalibration;
+    s_waterCommandState = WaterCommandState::Running;
+  }
+  portEXIT_CRITICAL(&s_waterCalibrationMux);
+  if (!pending) return false;
+
+  static int emptyMv = -1;
+  static uint32_t emptyClient = 0;
+  static uint32_t emptyAt = 0;
+  if (result.full && (emptyClient != result.clientId || millis() - emptyAt >= 30UL * 60 * 1000))
+    result.error = "Capture the empty tank again in this Web Doctor session.";
+  else if (sensor_wl_capture_calibration(result.full, enabled, emptyMv, result.millivolts, result.error) && !result.full)
+  {
+    emptyClient = result.clientId;
+    emptyAt = millis();
+  }
+
+  portENTER_CRITICAL(&s_waterCalibrationMux);
+  s_waterCalibration = result;
+  s_waterCommandState = WaterCommandState::Complete;
+  portEXIT_CRITICAL(&s_waterCalibrationMux);
+  return result.full && result.error == nullptr;
+}
 
 // BH1750 default I2C address (ADDR pin low/floating). Used only for the
 // bounded presence probe below, before we hand off to the BH1750 library.
@@ -510,16 +575,25 @@ static void readAll()
   if (currentConfig.sensor_enabled[S_WL] && !sensorPinIsDemo(S_WL))
   {
     float pct = NAN;
-    if (sensor_wl_read(pct))
+    int millivolts = -1;
+    const bool readOk = sensor_wl_read(pct, &millivolts);
+    currentSensors.wl_voltage_mv = static_cast<int16_t>(millivolts);
+    if (readOk)
     {
-      currentSensors.wl_percent = pct;
+      // At the default 2-second cadence, blend over several reads. Raw
+      // voltage and captures bypass this so calibration uses fresh samples.
+      s_waterLevelFiltered = isfinite(s_waterLevelFiltered) ? s_waterLevelFiltered + 0.20f * (pct - s_waterLevelFiltered) : pct;
+      currentSensors.wl_percent = s_waterLevelFiltered;
       markOk(S_WL);
     }
     else
     {
+      s_waterLevelFiltered = NAN;
       markErr(S_WL, "read failed");
     }
   }
+  else
+    s_waterLevelFiltered = NAN;
 }
 
 void initSensorTask()
@@ -545,8 +619,13 @@ void initSensorTask()
 void sensorTaskLoop()
 {
   static uint32_t lastRead = 0;
-  if (sensor_wl_poll_calibration(Serial, currentConfig.sensor_enabled[S_WL] && !sensorPinIsDemo(S_WL)))
+  const bool waterEnabled = currentConfig.sensor_enabled[S_WL] && !sensorPinIsDemo(S_WL);
+  const bool savedOverUsb = sensor_wl_poll_calibration(Serial, waterEnabled);
+  if (processWaterCalibration(waterEnabled) || savedOverUsb)
+  {
+    s_waterLevelFiltered = NAN;
     s_kick = true;
+  }
   uint32_t now = millis();
   if (s_kick || (now - lastRead) >= currentConfig.interval_read_ms)
   {

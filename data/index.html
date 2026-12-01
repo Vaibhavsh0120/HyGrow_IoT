@@ -76,7 +76,7 @@
     <!-- Fonts/Icons are self-hosted from data/fonts/ via @font-face in
          style.css. No network requests — this device may only ever be
          reachable on a local network with no internet uplink at all. -->
-    <link rel="stylesheet" href="css/style.css?v=3.2.4">
+    <link rel="stylesheet" href="css/style.css?v=3.2.5">
 </head>
 <body class="bg-[#000000] text-on-background font-body-md h-screen w-screen overflow-hidden flex relative tracking-wide">
 
@@ -436,6 +436,7 @@
                     <div class="flex-1 flex items-end">
                         <div class="font-display-lg-mobile text-secondary"><span id="dash-val-wl">--</span> <span class="text-headline-md text-white/50 ml-1">%</span></div>
                     </div>
+                    <p id="dash-wl-calibration" class="hidden text-on-surface-variant text-label-sm">Calibration needed</p>
                 </div>
                 <div class="liquid-glass rounded-3xl p-4 sm:p-6 flex flex-col gap-2 sm:gap-4 h-36 sm:h-48 relative group">
                     <div class="flex justify-between items-center">
@@ -490,6 +491,7 @@
                 <div class="absolute top-6 md:top-8 right-6 md:right-8 text-right z-10">
                     <div class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest mb-1">Current Reading</div>
                     <div class="font-display-lg text-display-lg text-secondary" id="sensor-current-val">--</div>
+                    <button id="btn-open-water-calibration" type="button" class="hidden bg-secondary-container text-on-secondary-container font-label-md px-4 py-3 rounded-xl">Calibrate water level</button>
                 </div>
                 <div class="flex-1 w-full mt-16 md:mt-12 relative" id="sensor-canvas-container">
                     <!-- Canvas injected by JS -->
@@ -550,6 +552,18 @@
             <header class="flex justify-between items-end pb-4 border-b border-[rgba(255,255,255,0.08)]">
                 <h2 class="font-headline-lg text-headline-lg text-white">Live Calibration</h2>
             </header>
+            <div id="water-level-calibration" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-4">
+                <h3 id="water-calibration-title" tabindex="-1" class="font-headline-md text-headline-md text-white flex items-center gap-2"><span class="material-symbols-outlined" aria-hidden="true" data-icon="waves"></span> Water level</h3>
+                <p id="water-calibration-state" class="text-on-surface-variant text-body-md">Connect to the device to calibrate.</p>
+                <div class="bg-white/5 p-4 rounded-2xl border border-white/10">
+                    <div class="font-label-sm text-on-surface-variant">Live probe signal</div>
+                    <div id="water-calibration-signal" class="font-headline-md text-white">--</div>
+                </div>
+                <p id="water-calibration-step" class="text-on-surface-variant text-body-md">Empty the tank and let the mounted probe dry.</p>
+                <button id="btn-capture-water-level" type="button" disabled class="w-full bg-secondary-container text-on-secondary-container font-label-md py-3 rounded-xl hover:brightness-110 transition-all disabled:opacity-50">Capture empty</button>
+                <button id="btn-restart-water-calibration" type="button" class="hidden w-full bg-transparent text-on-surface-variant font-label-sm py-2 hover:text-white">Start over</button>
+                <p id="water-calibration-result" class="text-on-surface-variant text-body-md" role="status" aria-live="polite"></p>
+            </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <!-- TDS Calibration -->
                 <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
@@ -1039,10 +1053,10 @@
     </main>
 
     <!-- Load Local Modular Scripts -->
-    <script src="js/charts.js?v=3.2.4"></script>
-    <script src="js/terminal.js?v=3.2.4"></script>
-    <script src="js/telemetry-view.js?v=3.2.4"></script>
-    <script src="js/app.js?v=3.2.4"></script>
+    <script src="js/charts.js?v=3.2.5"></script>
+    <script src="js/terminal.js?v=3.2.5"></script>
+    <script src="js/telemetry-view.js?v=3.2.5"></script>
+    <script src="js/app.js?v=3.2.5"></script>
 
 </body>
 </html>

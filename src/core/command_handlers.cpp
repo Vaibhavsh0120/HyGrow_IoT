@@ -25,6 +25,7 @@
 //     unit mistake, not a real calibration fluid).
 // ----------------------------------------------------------------------------
 #include "task_network.h"
+#include "task_sensor.h"
 #include "device_pairing.h"
 #include "task_network_internal.h"
 #include "state.h"
@@ -300,6 +301,11 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         broadcastConfig();
         webLog(0, LOG_INFO, "Pinout config saved. Reboot required.");
         sendCmdAck(client, cmd, true);
+    }
+    else if (cmd == "capture_wl_empty" || cmd == "capture_wl_full")
+    {
+        if (!requestWaterCalibration(client->id(), cmd == "capture_wl_full"))
+            sendCmdAck(client, cmd, false, "A water-level capture is in progress. Try again shortly.");
     }
     else if (cmd == "calibrate_ph")
     {

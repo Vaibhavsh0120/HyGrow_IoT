@@ -33,6 +33,7 @@ inline ESPClass ESP;
 TEST = r"""
 #include "src/core/telemetry.h"
 #include "src/core/local_protocol.h"
+#include <cstddef>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -55,6 +56,8 @@ static bool discover(const String& value, DiscoveryRequest& out) {
     return parseDiscoveryRequest(reinterpret_cast<const uint8_t*>(value.data()), value.size(), out);
 }
 int main() {
+    static_assert(offsetof(SensorState, last_ok_ms) == 40 && sizeof(SensorState) == 352,
+                  "Water-level voltage must use padding without changing the on-flash telemetry layout");
     for (int i = 0; i < S_COUNT; ++i) currentConfig.sensor_enabled[i] = true;
     currentConfig.interval_read_ms = 2000;
     telemetryInit();
@@ -95,10 +98,17 @@ int main() {
 
     auto waterSample = snap;
     waterSample.sensors.wl_percent = NAN;
+    waterSample.sensors.wl_voltage_mv = 350;
     JsonDocument water;
     writeTelemetryJson(water.to<JsonObject>(), waterSample, 1500);
     require(water["wl_percent"].isNull() && water["sensorStatus"]["water_level"]["state"] == "waiting",
             "Uncalibrated water level must not publish a number or look like a hardware failure");
+    writeDashboardTelemetry(dashboard.to<JsonObject>(), waterSample, 1500);
+    require(dashboard["wl_voltage_mv"] == 350 && water["wl_voltage_mv"].isNull(),
+            "Probe voltage should be available only to Web Doctor before calibration");
+    waterSample.simulated[S_WL] = true;
+    writeDashboardTelemetry(dashboard.to<JsonObject>(), waterSample, 1500);
+    require(dashboard["wl_voltage_mv"].isNull(), "Demo mode must not expose a real calibration signal");
     waterSample.sensors.wl_percent = 0;
     writeTelemetryJson(water.to<JsonObject>(), waterSample, 1500);
     require(!water["wl_percent"].isNull() && water["wl_percent"] == 0 &&

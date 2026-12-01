@@ -12,6 +12,7 @@
 //   command_handlers.cpp   — every "command" branch + pin validation
 // ----------------------------------------------------------------------------
 #include "task_network.h"
+#include "task_sensor.h"
 #include "task_network_internal.h"
 #include "state.h"
 #include "telemetry.h"
@@ -56,6 +57,19 @@ void initNetworkTask()
 void networkTaskLoop()
 {
     ws.cleanupClients();
+    WaterCalibrationResult water{};
+    if (takeWaterCalibrationResult(water) && wsClientIsAuthed(water.clientId))
+    {
+        JsonDocument doc;
+        doc["type"] = "command_result";
+        doc["command"] = water.full ? "capture_wl_full" : "capture_wl_empty";
+        doc["ok"] = water.error == nullptr;
+        if (water.error) doc["error"] = water.error;
+        else doc["millivolts"] = water.millivolts;
+        String payload;
+        serializeJson(doc, payload);
+        ws.text(water.clientId, payload);
+    }
     pairingNetworkLoop();
     localNetworkLoop();
 

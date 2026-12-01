@@ -71,6 +71,11 @@ void writeDashboardTelemetry(JsonObject out, const TelemetrySnapshot &s, uint64_
     out["hum"] = out["humidity"];
     out["w_t"] = out["water_temp_c"];
     out["tds_fake_wt_comp"] = out["tds_comp_using_fake_water_temp"];
+    if (s.enabled[S_WL] && !s.simulated[S_WL] && s.sampleSequence && s.sensors.last_ok_ms[S_WL] &&
+        !s.sensors.last_err[S_WL][0] && s.sensors.wl_voltage_mv >= 0)
+        out["wl_voltage_mv"] = s.sensors.wl_voltage_mv;
+    else
+        out["wl_voltage_mv"] = nullptr;
     JsonArray codes = out["s_ok"].to<JsonArray>();
     for (int i = 0; i < S_COUNT; ++i)
         codes.add(telemetrySensorStatus(s, static_cast<SensorID>(i)));

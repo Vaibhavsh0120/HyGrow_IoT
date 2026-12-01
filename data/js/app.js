@@ -1230,19 +1230,21 @@ function refreshSensorStatuses() {
                 'hg-dot-live', 'hg-dot-demo', 'hg-dot-error', 'hg-dot-waiting', 'hg-dot-stale', 'hg-dot-muted');
             dot.classList.add(`hg-dot-${state === 'disabled' || state === 'offline' ? 'muted' : state}`);
             if (state === 'live') dot.classList.add('animate-pulse');
-            dot.title = SENSOR_STATUS_LABELS[state];
+            const label = Number(index) === 5 && waterCalibrationNeeded() ? 'Calibration needed' : SENSOR_STATUS_LABELS[state];
+            dot.title = label;
             dot.setAttribute('role', 'img');
-            dot.setAttribute('aria-label', SENSOR_STATUS_LABELS[state]);
+            dot.setAttribute('aria-label', label);
         });
     });
     updateCalibrationGating();
+    updateWaterCalibration();
 
     const index = currentTabId;
     if (index < 1 || index > 6) return;
     const state = sensorStatusForTab(index);
     const badge = document.getElementById(index === 2 ? 'dual-sensor-status' : 'sensor-status');
     if (badge) {
-        badge.innerText = SENSOR_STATUS_LABELS[state];
+        badge.innerText = index === 5 && waterCalibrationNeeded() ? 'Calibration needed' : SENSOR_STATUS_LABELS[state];
         badge.dataset.state = state;
     }
     const actionsAvailable = deviceAuthenticated && tabsData.enabled[index] !== null;
@@ -1270,6 +1272,53 @@ function refreshSensorStatuses() {
     if (errorText && errorMessages[state]) errorText.innerText = errorMessages[state];
     const reset = document.getElementById('btn-reset-current-sensor');
     if (reset) reset.classList.toggle('hidden', state === 'offline');
+}
+
+let waterEmptyMv = null;
+let waterCapturePending = false;
+
+function waterProbeSignal() {
+    const sample = lastTelemetry;
+    if (!deviceAuthenticated || !sample?.sampleSequence || !Number.isFinite(sample.wl_voltage_mv)) return null;
+    const limit = Math.max(10000, 3 * (sample.readIntervalMs || 2000));
+    if (!Number.isFinite(sample.sampleAgeMs) || sample.sampleAgeMs + Date.now() - lastTelemetryReceivedAt > limit) return null;
+    return sample.wl_voltage_mv;
+}
+
+function waterCalibrationNeeded() {
+    return waterProbeSignal() !== null && !Number.isFinite(lastTelemetry.wl_percent);
+}
+
+function updateWaterCalibration() {
+    const state = sensorStatusForTab(5);
+    const millivolts = waterProbeSignal();
+    const needsCalibration = waterCalibrationNeeded();
+    document.getElementById('dash-wl-calibration')?.classList.toggle('hidden', !needsCalibration);
+    document.getElementById('btn-open-water-calibration')?.classList.toggle('hidden', currentTabId !== 5 || !deviceAuthenticated);
+    const capture = document.getElementById('btn-capture-water-level');
+    if (!capture) return;
+    if (state === 'offline' || state === 'disabled' || state === 'demo') waterEmptyMv = null;
+    const signal = document.getElementById('water-calibration-signal');
+    signal.textContent = millivolts === null ? '--' : `${millivolts} mV`;
+    document.getElementById('water-calibration-state').textContent = millivolts !== null
+        ? needsCalibration ? 'Calibration needed before tank level can be shown.' : 'Water level is calibrated.'
+        : ({ offline: 'Connect to the device to calibrate.', disabled: 'Enable the water-level sensor in Settings, then reboot.',
+            demo: 'Turn off Demo Mode and reboot to calibrate.', error: 'Check probe power and wiring, then wait for the signal.',
+            stale: 'Waiting for a fresh probe signal.' })[state] || 'Waiting for a probe signal. Update the device firmware if this persists.';
+    const hasEmpty = waterEmptyMv !== null;
+    document.getElementById('water-calibration-step').textContent = hasEmpty
+        ? `Empty captured at ${waterEmptyMv} mV. Fill to the normal full mark and let the water settle.`
+        : 'Empty the tank and let the mounted probe dry.';
+    capture.disabled = millivolts === null || waterCapturePending;
+    capture.textContent = waterCapturePending ? 'Capturing…' : hasEmpty ? 'Capture full and save' : 'Capture empty';
+    const restart = document.getElementById('btn-restart-water-calibration');
+    restart.classList.toggle('hidden', !hasEmpty);
+    restart.disabled = waterCapturePending;
+}
+
+function openWaterCalibration() {
+    switchTab(7);
+    document.getElementById('water-calibration-title')?.focus({ preventScroll: true });
 }
 
 function renderCurrentReadings() {
@@ -1982,6 +2031,31 @@ document.addEventListener('DOMContentLoaded', () => {
     initNavigation();
     initBottomNav();
     initSensorCardLinks();
+    if (location.hash === '#water-level-calibration') openWaterCalibration();
+    document.getElementById('btn-open-water-calibration').addEventListener('click', openWaterCalibration);
+    const waterResult = document.getElementById('water-calibration-result');
+    document.getElementById('btn-restart-water-calibration').addEventListener('click', () => {
+        waterEmptyMv = null;
+        waterResult.textContent = '';
+        updateWaterCalibration();
+    });
+    document.getElementById('btn-capture-water-level').addEventListener('click', async () => {
+        if (waterCapturePending || waterProbeSignal() === null) return;
+        const full = waterEmptyMv !== null;
+        waterCapturePending = true;
+        waterResult.textContent = '';
+        updateWaterCalibration();
+        try {
+            const reply = await sendCommand({ command: full ? 'capture_wl_full' : 'capture_wl_empty' });
+            waterEmptyMv = full ? null : reply.millivolts;
+            waterResult.textContent = full ? 'Calibration saved.' : 'Empty level captured.';
+        } catch (error) {
+            waterResult.textContent = error.message;
+        } finally {
+            waterCapturePending = false;
+            updateWaterCalibration();
+        }
+    });
     initWebSocket();
     setTimeout(resizeCanvas, 100);
 

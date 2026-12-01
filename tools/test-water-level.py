@@ -203,6 +203,9 @@ int main() {
     require(!powered && analogPull == 0, "Fault must release both probe power and the bias");
     connected = true;
     require(read({0}) == 0.0f, "A connected dry probe must recover without a reboot");
+    command("wl empty 125\n", 825);
+    require(command("wl full\n", 825, true).find("empty 125 mV") != std::string::npos,
+            "An earlier measured dry reference must support calibrating an already-full tank");
     std::cout << "Water-level calibration, persistence, settling, glitches, real changes, and power gating passed.\n";
 }
 """

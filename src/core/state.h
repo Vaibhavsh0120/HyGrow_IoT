@@ -99,6 +99,10 @@ struct SensorState
   // "live", i.e. TDS is enabled and not itself simulated).
   bool tds_comp_using_fake_water_temp;
 
+  // Use the existing alignment padding so saved telemetry records keep their
+  // layout across firmware updates. Web Doctor alone exposes this field.
+  int16_t wl_voltage_mv;
+
   // Per-sensor last-good timestamp (millis); 0 = never
   uint32_t last_ok_ms[S_COUNT];
   // Per-sensor last error string ("" = ok)
@@ -150,7 +154,8 @@ bool sensor_lux_init(); // returns true only if a BH1750 actually ACKed on I2C
 bool sensor_lux_read(float &lux);
 void sensor_wl_init();
 // A connected probe can read successfully before tank percentage is calibrated.
-bool sensor_wl_read(float &percent);
+bool sensor_wl_read(float &percent, int *millivolts = nullptr);
+bool sensor_wl_capture_calibration(bool full, bool enabled, int &emptyMv, int &millivolts, const char *&error);
 bool sensor_wl_poll_calibration(Stream &console, bool enabled);
 
 // ---------- API ----------

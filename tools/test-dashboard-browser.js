@@ -24,11 +24,35 @@ fs.mkdirSync(output, { recursive: true });
                 if (msg.command === 'auth') ws.send(JSON.stringify({ type: 'auth_result', ok: true, token: 'browser-test-token' }));
                 if (msg.command === 'reveal_password')
                     ws.send(JSON.stringify({type:'command_result', command:msg.command, ok:true, password:'test-' + msg.field}));
+                if (msg.command === 'capture_wl_empty' || msg.command === 'capture_wl_full')
+                    ws.send(JSON.stringify({type:'command_result', command:msg.command, ok:true,
+                        millivolts:msg.command === 'capture_wl_empty' ? 37 : 430}));
             });
             setTimeout(() => ws.send(JSON.stringify({ type: 'auth_status', setup_required: false, boot_id: 701 })), 40);
         });
-        await page.goto(process.env.HYGROW_QA_URL || 'http://127.0.0.1:8766/');
+        await page.goto((process.env.HYGROW_QA_URL || 'http://127.0.0.1:8766/') + '#water-level-calibration');
         await page.waitForFunction(() => document.getElementById('auth-overlay').classList.contains('hidden'));
+        const send = msg => page.evaluate(value => onMessage({ data: JSON.stringify(value) }), msg);
+        assert.ok(await page.getByRole('heading', {name:'Water level', exact:true}).isVisible());
+        assert.ok(await page.getByRole('button', {name:'Capture empty', exact:true}).isDisabled());
+        const waterSample = { type:'data', bootId:'water-test', hardwareId:'board', sampleSequence:1, sampledUptimeMs:1,
+            sampleAgeMs:10, readIntervalMs:2000, wl_percent:null, wl_voltage_mv:37,
+            sensorStatus:{ water_level:{ enabled:true, simulated:false, state:'waiting' } } };
+        await send(waterSample);
+        assert.match(await page.locator('#water-calibration-state').innerText(), /Calibration needed/);
+        assert.match(await page.locator('#water-calibration-signal').innerText(), /37 mV/);
+        await page.getByRole('button', {name:'Capture empty', exact:true}).click();
+        await page.getByRole('button', {name:'Capture full and save', exact:true}).click();
+        await page.waitForFunction(() => document.getElementById('water-calibration-result').textContent === 'Calibration saved.');
+        await send({...waterSample, sampleSequence:2, wl_voltage_mv:430, wl_percent:100,
+            sensorStatus:{ water_level:{enabled:true,simulated:false,state:'healthy'} } });
+        assert.equal(await page.locator('#water-calibration-state').innerText(), 'Water level is calibrated.');
+        await page.setViewportSize({width:390,height:844});
+        const waterCard = page.locator('#water-level-calibration');
+        assert.ok(await waterCard.evaluate(card => card.scrollWidth <= card.clientWidth + 1));
+        await page.evaluate(() => switchTab(5));
+        await page.getByRole('button', {name:'Calibrate water level', exact:true}).click();
+        assert.ok(await waterCard.isVisible());
         await page.evaluate(() => switchTab(8));
         await page.setViewportSize({width:390,height:844});
         for (const [field, label, id] of [
@@ -47,7 +71,6 @@ fs.mkdirSync(output, { recursive: true });
             assert.equal(await page.locator('#' + id).inputValue(), '');
             assert.equal(await page.locator('#' + id).getAttribute('placeholder'), 'Empty');
         }
-        const send = msg => page.evaluate(value => onMessage({ data: JSON.stringify(value) }), msg);
         const configuration = { type: 'config', demo: false,
             pins: [2,6,7,4,1,8,9,5], s_en: [true,true,true,true,true,true],
             int_read: 2000, int_ws: 1000, int_vit: 2000, int_cloud: 30000 };
