@@ -22,7 +22,7 @@
 //                           isn't "auth"/"change_password": save_wifi,
 //                           save_pins, calibrate_ph,
 //                           calibrate_tds, save_features,
-//                           save_sensor_enabled, save_intervals, test_cloud,
+//                           save_sensor_enabled, save_intervals,
 //                           reset_sensor_pin, factory_reset, reboot,
 //                           request_vitals)
 // ----------------------------------------------------------------------------
@@ -68,7 +68,7 @@ void requestCloudWork();
 void sendCmdAck(AsyncWebSocketClient *client, const String &cmd, bool ok, const String &error = "", bool rebootRequired = false);
 // Every command other than "auth"/"change_password" — save_wifi,
 // save_pins, calibrate_ph, calibrate_tds, save_features, save_sensor_enabled,
-// save_intervals, reset_sensor_pin, test_cloud, factory_reset,
+// save_intervals, reset_sensor_pin, factory_reset,
 // reboot, request_vitals. Only ever called once the client has passed auth
 // (see the gate in handleWebSocketMessage(), websocket.cpp).
 void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDocument &doc);

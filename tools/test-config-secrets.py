@@ -20,7 +20,7 @@ const char *pairingDeviceId() { return currentConfig.device_id; }
 int main() {
 strcpy(currentConfig.wifi_pass,"fixture-wifi");
 broadcastConfig(); JsonDocument doc; if(deserializeJson(doc,payload)) return 2;
-for(auto field : {"admin_pass","wifi_pass","ap_pass","fb_api","fb_proj","fb_email","fb_pass","fb_col"}) {
+for(auto field : {"admin_pass","wifi_pass","ap_pass","fb_api","fb_proj","fb_email","fb_pass","fb_col","cloud_en"}) {
     if(!doc[field].isUnbound()) { std::cerr<<"Retired or private config field disclosed: "<<field; return 1; }
 }
 std::cout<<"Config password disclosure regression passed.\n";

@@ -111,7 +111,7 @@ void networkTaskLoop()
 
     // Schedule one latest-state upload. TLS/HTTP runs on its own worker so
     // slow internet cannot stop local dashboard pushes or socket upkeep.
-    if (pairingEnabled() && currentConfig.cloud_enabled &&
+    if (pairingEnabled() &&
         currentMillis - lastCloudTime >= currentConfig.interval_cloud_ms)
     {
         lastCloudTime = currentMillis;
@@ -165,7 +165,6 @@ void broadcastConfig()
 
     // Feature flags — no reboot required for either of these.
     doc["demo"] = currentConfig.demo_mode;
-    doc["cloud_en"] = pairingEnabled() && currentConfig.cloud_enabled;
 
     // Timing intervals used by the Web Doctor Settings card.
     doc["int_read"] = currentConfig.interval_read_ms;

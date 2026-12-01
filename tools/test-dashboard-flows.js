@@ -148,13 +148,8 @@ element('cfg-pass-confirm').value = 'typed-new';
 context.handleChangePasswordResult({ok: true});
 assert.equal(element('cfg-pass-current').value, '');
 
-// Only paired devices expose editable cloud upload settings.
-vm.runInContext('cloudPaired = false; lastConfirmedCloudEnabled = false;', context);
-element('cfg-cloud-enabled').checked = true;
-context.updateCloudDraft();
-assert.equal(element('btn-save-cloud').disabled, true);
-assert.equal(element('unsaved-row-cloud').classList.contains('hidden'), true);
-vm.runInContext('cloudPaired = true;', context);
-context.updateCloudDraft();
-assert.equal(element('btn-save-cloud').disabled, false);
-assert.equal(element('unsaved-row-cloud').classList.contains('hidden'), false);
+// The upload interval belongs to Timing and is shown only for paired devices.
+context.updateCloudTimingAvailability(false);
+assert.equal(element('settings-cloud-timing').classList.contains('hidden'), true);
+context.updateCloudTimingAvailability(true);
+assert.equal(element('settings-cloud-timing').classList.contains('hidden'), false);

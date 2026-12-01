@@ -11,7 +11,7 @@
 //   - handleDeviceCommand(): every command name other than "auth"/
 //     "change_password" (those live in auth.cpp) — save_wifi,
 //     save_pins, calibrate_ph, calibrate_tds, save_features, save_sensor_demo,
-//     save_sensor_enabled, save_intervals, reset_sensor_pin, test_cloud, factory_reset,
+//     save_sensor_enabled, save_intervals, reset_sensor_pin, factory_reset,
 //     reboot, request_vitals
 //
 // Structural split from the original file, PLUS new input validation that
@@ -162,7 +162,7 @@ static bool isRealisticPhCalibration(float offset, float slope)
 
 // Every command name other than "auth"/"change_password" (those live in
 // auth.cpp) — save_wifi, save_pins, calibrate_ph, calibrate_tds,
-// save_features, save_sensor_enabled, save_intervals, test_cloud,
+// save_features, save_sensor_enabled, save_intervals,
 // reset_sensor_pin, factory_reset, reboot, request_vitals. Only ever called
 // once the client has passed auth (see the gate in handleWebSocketMessage(),
 // websocket.cpp).
@@ -392,11 +392,9 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         // Any field the client omits leaves that flag unchanged — same
         // "omit-to-leave-unchanged" pattern used by save_pins.
         //
-        // Cloud uploads are gated at runtime. Changing demo mode swaps GPIO
-        // assignments and requires the sensor task to reinitialize at boot.
+        // Changing demo mode swaps GPIO assignments and requires the sensor task to reinitialize at boot.
         bool wasDemoMode = currentConfig.demo_mode;
         bool newDemoMode = doc["demo"] | currentConfig.demo_mode;
-        if (pairingEnabled()) currentConfig.cloud_enabled = doc["cloud_en"] | currentConfig.cloud_enabled;
 
         bool demoModeChanged = (newDemoMode != wasDemoMode);
         currentConfig.demo_mode = newDemoMode;
@@ -908,11 +906,6 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
         webLog(0, LOG_WARN, "Manual reboot requested...");
         delay(1000);
         ESP.restart();
-    }
-    else if (cmd == "test_cloud")
-    {
-        const char *error = pairingCloudLastError();
-        sendCmdAck(client, cmd, !error[0], error);
     }
     else if (cmd == "request_vitals")
     {

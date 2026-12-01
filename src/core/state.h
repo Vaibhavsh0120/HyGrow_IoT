@@ -67,7 +67,6 @@ struct ConfigState
 
   // Feature flags — user-editable from Web Doctor > Settings > Feature Flags
   bool demo_mode;         // [NVS] demo    — simulate sensor data; also swaps every sensor pin to DEMO_MODE_PIN (reboot required, see save_features)
-  bool cloud_enabled;     // [NVS] fb_en   — enable paired cloud telemetry
 
   // Feature flags — the SINGLE on/off switch per sensor. This is checked
   // everywhere a sensor's init/read/upload decision is made; pin_* above is

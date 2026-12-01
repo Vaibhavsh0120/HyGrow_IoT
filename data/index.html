@@ -76,7 +76,7 @@
     <!-- Fonts/Icons are self-hosted from data/fonts/ via @font-face in
          style.css. No network requests — this device may only ever be
          reachable on a local network with no internet uplink at all. -->
-    <link rel="stylesheet" href="css/style.css?v=3.2.0">
+    <link rel="stylesheet" href="css/style.css?v=3.2.1">
 </head>
 <body class="bg-[#000000] text-on-background font-body-md h-screen w-screen overflow-hidden flex relative tracking-wide">
 
@@ -279,7 +279,6 @@
                 <div id="unsaved-row-network" class="hidden flex items-center gap-2"><button type="button" data-review-group="network" class="flex-1 text-left text-white underline">Network</button><button type="button" data-save-group="network" class="text-primary">Save</button><button type="button" data-discard-group="network" class="text-on-surface-variant">Discard</button></div>
                 <div id="unsaved-row-password" class="hidden flex items-center gap-2"><button type="button" data-review-group="password" class="flex-1 text-left text-white underline">Password</button><button type="button" data-save-group="password" class="text-primary">Save</button><button type="button" data-discard-group="password" class="text-on-surface-variant">Discard</button></div>
                 <div id="unsaved-row-features" class="hidden flex items-center gap-2"><button type="button" data-review-group="features" class="flex-1 text-left text-white underline">Demo Mode</button><button type="button" data-save-group="features" class="text-primary">Save</button><button type="button" data-discard-group="features" class="text-on-surface-variant">Discard</button></div>
-                <div id="unsaved-row-cloud" class="hidden flex items-center gap-2"><button type="button" data-review-group="cloud" class="flex-1 text-left text-white underline">Cloud</button><button type="button" data-save-group="cloud" class="text-primary">Save</button><button type="button" data-discard-group="cloud" class="text-on-surface-variant">Discard</button></div>
                 <div id="unsaved-row-pinout" class="hidden flex items-center gap-2"><button type="button" data-review-group="pinout" class="flex-1 text-left text-white underline">Hardware</button><button type="button" data-save-group="pinout" class="text-primary">Save</button><button type="button" data-discard-group="pinout" class="text-on-surface-variant">Discard</button></div>
                 <div id="unsaved-row-timing" class="hidden flex items-center gap-2"><button type="button" data-review-group="timing" class="flex-1 text-left text-white underline">Timing</button><button type="button" data-save-group="timing" class="text-primary">Save</button><button type="button" data-discard-group="timing" class="text-on-surface-variant">Discard</button></div>
             </div>
@@ -669,29 +668,8 @@
                     <span class="material-symbols-outlined text-[20px]" data-icon="power_off"></span> Logout
                 </button>
             </header>
-            <!-- Settings redesign (chunk 4b). Replaces the old "two tall flex
-                 columns" layout, which paired cards by nothing more than
-                 which side had more room left — Network Settings ended up
-                 opposite Cloud telemetry purely because Cloud telemetry
-                 was the tallest card and had to go somewhere alone. That got
-                 worse once Feature Flags, Cloud telemetry, and Pinout could
-                 each grow an extra Discard button (Part 5.9/chunk 3b): three
-                 cards whose height now varies at runtime, still paired by
-                 leftover space instead of by what they're actually for.
-
-                 New structure: cards are grouped into named sections by what
-                 they configure, not by how tall they happen to be. Each
-                 section is its own grid row, so a section only ever pairs
-                 cards of similar, stable height (Access: two credential
-                 forms; Behavior: two toggle-and-select cards). Any card whose
-                 height can vary a lot at runtime (Cloud telemetry, Sensor
-                 Implementation Config, Timing, Memory & Power) gets a full-
-                 width row of its own — same pattern the full-width cards
-                 already used below, just applied consistently now instead of
-                 only for the cards that didn't fit in the 2-column stack.
-                 This also means a Discard button appearing/disappearing on
-                 Feature Flags can no longer affect Display's layout, since
-                 they're no longer competing for the same column's flow.
+            <!-- Settings cards are grouped by what they configure. Hardware
+                 and diagnostic cards span the full width.
 
                  Section label style (uppercase, tracking-widest,
                  text-on-surface-variant) matches the eyebrow labels already
@@ -779,7 +757,7 @@
                      (currently just Demo Mode) changes device sensor
                      behavior. Grouped together as "things you toggle to
                      change how this dashboard/device acts day to day",
-                     distinct from Access (credentials) and Cloud telemetry.
+                     distinct from Access (credentials).
                      Display and Feature Flags are stretched to match height
                      (grid's default row-stretch behavior — no items-start
                      override here, unlike Access above) so Display's shorter
@@ -823,33 +801,6 @@
                             <button id="btn-discard-features" class="hidden flex-1 bg-transparent border border-white/10 text-on-surface-variant font-label-md py-3 rounded-xl hover:text-white hover:border-white/30 transition-all">Discard Changes</button>
                         </div>
                     </div>
-                    </div>
-                </div>
-
-                <div class="flex flex-col gap-4">
-                    <h3 class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest">Cloud</h3>
-                    <div id="settings-cloud-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-4">
-                        <h3 class="font-headline-md text-headline-md text-white">Cloud telemetry</h3>
-                        <p id="settings-cloud-local" class="text-on-surface-variant text-body-md">Readings are available locally in Web Doctor.</p>
-                        <div id="settings-cloud-paired" class="hidden flex flex-col gap-4">
-                            <div class="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant" id="cloud-status" role="status">
-                                <span class="w-2 h-2 rounded-full bg-white/30 shrink-0" id="cloud-status-dot" aria-hidden="true"></span>
-                                <span id="cloud-status-text">Waiting for upload status</span>
-                            </div>
-                            <div class="flex items-center justify-between gap-4">
-                                <label class="font-label-md text-label-md text-white" for="cfg-cloud-enabled">Upload sensor readings</label>
-                                <label class="hg-toggle">
-                                    <input class="sr-only peer" id="cfg-cloud-enabled" type="checkbox"/>
-                                    <span class="hg-toggle-track"></span>
-                                </label>
-                            </div>
-                            <div class="flex flex-col sm:flex-row gap-3">
-                                <button type="button" id="btn-save-cloud" class="flex-1 bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Save upload setting</button>
-                                <button type="button" id="btn-discard-cloud" class="hidden flex-1 bg-transparent border border-white/10 text-on-surface-variant font-label-md py-3 rounded-xl hover:text-white hover:border-white/30 transition-all">Discard changes</button>
-                                <button type="button" id="btn-check-cloud" class="flex-1 bg-white/5 border border-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/10 transition-all">Check cloud status</button>
-                            </div>
-                            <p id="cloud-action-status" class="hidden font-label-sm text-on-surface-variant" role="status"></p>
-                        </div>
                     </div>
                 </div>
 
@@ -1088,10 +1039,10 @@
     </main>
 
     <!-- Load Local Modular Scripts -->
-    <script src="js/charts.js?v=3.2.0"></script>
-    <script src="js/terminal.js?v=3.2.0"></script>
-    <script src="js/telemetry-view.js?v=3.2.0"></script>
-    <script src="js/app.js?v=3.2.0"></script>
+    <script src="js/charts.js?v=3.2.1"></script>
+    <script src="js/terminal.js?v=3.2.1"></script>
+    <script src="js/telemetry-view.js?v=3.2.1"></script>
+    <script src="js/app.js?v=3.2.1"></script>
 
 </body>
 </html>

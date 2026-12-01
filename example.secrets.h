@@ -30,11 +30,6 @@
 // A 30-second BOOT ownership reset restores the pairing password.
 #define FALLBACK_ADMIN_PASS ""
 
-// --- Legacy paired device authentication ---
-// Direct Coolify credentials need no Firebase key. Set this public API key
-// only for a backend that issues a Firebase custom token.
-#define FALLBACK_FIREBASE_API_KEY ""
-
 // --- Demo Mode (first-boot default) ---
 // true  = every sensor ships ON and generates simulated data immediately,
 //         with no hardware wired up — useful for trying the dashboard, or

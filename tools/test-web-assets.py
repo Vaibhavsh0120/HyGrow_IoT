@@ -53,6 +53,7 @@ def main():
         assert gzip.decompress(source.with_name(source.name + '.gz').read_bytes()) == source.read_bytes(), f'Stale gzip: {name}'
     header = (ROOT / 'src/core/telemetry.h').read_text(encoding='utf-8')
     version = re.search(r'#define HYGROW_FIRMWARE_VERSION "([^\x22]+)"', header).group(1)
+    assert (ROOT / 'VERSION').read_text(encoding='utf-8').strip() == version, 'VERSION differs from firmware metadata'
     assert set(re.findall(r'\?v=([^\x22]+)', html)) == {version}, 'Dashboard cache version differs from firmware'
     print(f'Offline asset links, unique HTML IDs, manifest/fonts, {len(assets)} gzip copies, and firmware {version} metadata passed.')
 

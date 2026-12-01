@@ -59,11 +59,7 @@ let lastTelemetryReceivedAt = 0;
 let lastConfirmedDemo = false;
 let featuresDirty = false;
 let featuresSubmitting = false;
-let lastConfirmedCloudEnabled = false;
-let cloudEnabledDirty = false;
-let cloudSubmitting = false;
 let cloudPaired = false;
-let cloudVitals = null;
 // Keyed by short sensor id (tds/dht/ph/wt/wl/light), matching S_EN_INDEX/
 // TAB_TO_SENSOR_ID elsewhere in this file.
 let lastConfirmedSensorEnabled = {};
@@ -79,7 +75,6 @@ const SETTINGS_GROUPS = {
     network: { card: 'settings-network-card', save: 'btn-save-wifi' },
     password: { card: 'settings-password-card', save: 'btn-change-password' },
     features: { card: 'settings-feature-flags-card', save: 'btn-save-features', discard: 'btn-discard-features' },
-    cloud: { card: 'settings-cloud-card', save: 'btn-save-cloud', discard: 'btn-discard-cloud' },
     pinout: { card: 'settings-pinout-card', save: 'btn-save-pins', discard: 'btn-discard-pins' },
     timing: { card: 'settings-timing-card', save: 'btn-save-intervals' }
 };
@@ -91,7 +86,6 @@ const SETTINGS_FIELDS = {
 function isSettingsGroupDirty(group) {
     if (group === 'features') return featuresDirty;
     if (group === 'pinout') return pinoutDirty;
-    if (group === 'cloud') return cloudEnabledDirty;
     if (group === 'password') return ['cfg-pass-current', 'cfg-pass-new', 'cfg-pass-confirm'].some(id => !!document.getElementById(id)?.value);
     const fields = SETTINGS_FIELDS[group];
     return Object.keys(fields).some(id => {
@@ -123,7 +117,7 @@ function updateUnsavedChanges() {
 }
 
 function discardSettingsGroup(group) {
-    if (group === 'features' || group === 'pinout' || group === 'cloud') {
+    if (group === 'features' || group === 'pinout') {
         document.getElementById(SETTINGS_GROUPS[group].discard)?.click();
     } else if (group === 'password') {
         ['cfg-pass-current', 'cfg-pass-new', 'cfg-pass-confirm'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
@@ -944,8 +938,6 @@ function handleChangePasswordResult(msg) {
 function handleLogoutResult(msg) {
     if (!msg.ok) return; // nothing to clean up client-side if the server didn't confirm
     clearSavedPasswordReveals();
-    cloudVitals = null;
-    renderCloudStatus();
     setStoredAuthToken('');
     deviceAuthenticated = false;
     lastTelemetry = null;
@@ -957,7 +949,7 @@ function handleLogoutResult(msg) {
 // ============================================================================
 // 2. WEBSOCKET & DATA HANDLING
 // ============================================================================
-let gateway = `ws://${window.location.hostname}/ws`;
+const gateway = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;
 let websocket;
 let wsBackoff = 2000;
 let wsConnectAttempt = 0;
@@ -1012,8 +1004,6 @@ function onOpen(event) {
 
 function onClose(event) {
     clearSavedPasswordReveals();
-    cloudVitals = null;
-    renderCloudStatus();
     if (linkStatusTimer) clearTimeout(linkStatusTimer);
     deviceAuthenticated = false;
     lastTelemetry = null;
@@ -1197,42 +1187,8 @@ function updateVitals(msg) {
         wifiText.innerText = msg.wifi_status === 'pairing' ? 'Bluetooth setup is open' : 'Wi-Fi disconnected';
     }
 
-    cloudVitals = msg;
-    if (typeof msg.cloud_paired === 'boolean' && msg.cloud_paired !== cloudPaired) {
-        updateCloudAvailability(msg.cloud_paired);
-        updateCloudDraft();
-    }
-    renderCloudStatus();
+    if (typeof msg.cloud_paired === 'boolean' && msg.cloud_paired !== cloudPaired) updateCloudTimingAvailability(msg.cloud_paired);
 }
-
-function renderCloudStatus() {
-    const dot = document.getElementById('cloud-status-dot');
-    const status = document.getElementById('cloud-status-text');
-    if (!dot || !status) return;
-
-    let color = 'bg-white/30';
-    let message = 'Waiting for upload status';
-    if (!lastConfirmedCloudEnabled) {
-        message = 'Cloud uploads paused';
-    } else if (cloudVitals?.cloud_last_error) {
-        color = 'bg-error';
-        message = cloudVitals.cloud_last_error;
-    } else if (cloudVitals?.cloud_ready) {
-        color = 'bg-secondary';
-        const uploadTime = cloudVitals.cloud_last_ok_ms;
-        const ageSeconds = Math.max(0, Math.floor((cloudVitals.uptime * 1000 - uploadTime) / 1000));
-        if (uploadTime && Number.isFinite(ageSeconds)) {
-            const age = ageSeconds >= 60 ? Math.floor(ageSeconds / 60) + 'm' : ageSeconds + 's';
-            message = 'Last upload ' + age + ' ago';
-        } else {
-            message = 'Cloud uploads active';
-        }
-    }
-    dot.classList.remove('bg-white/30', 'bg-secondary', 'bg-error');
-    dot.classList.add(color);
-    if (status.textContent !== message) status.textContent = message;
-}
-
 
 const DASH_SENSOR_DOTS = {
     1: ['dash-dot-tds'],
@@ -1532,8 +1488,7 @@ let lastPinValidationOk = true;
 // card (Part 5.9b) — covers BOTH the 8 pin fields and the 6 per-sensor
 // Enabled toggles living in the same card, saved/discarded together via
 // btn-save-pins/btn-discard-pins. Mirrors the simpler single-field pattern
-// used by Feature Flags (setFeaturesDirty()) and Cloud telemetry
-// further down, just checking more inputs at once. Module-scope (not just
+// used by Feature Flags (setFeaturesDirty()), with multiple inputs. Module-scope (not just
 // inside DOMContentLoaded) so updateConfigForm() can call it directly
 // after a fresh config frame updates lastConfirmedSensorEnabled/pin values,
 // same reasoning as validateAllPinFields() above.
@@ -1584,39 +1539,9 @@ function validateWifiForm() {
     return !problem;
 }
 
-function updateCloudAvailability(paired) {
+function updateCloudTimingAvailability(paired) {
     cloudPaired = paired;
-    const localMessage = document.getElementById('settings-cloud-local');
-    if (localMessage) {
-        localMessage.classList.toggle('hidden', paired);
-        localMessage.textContent = globalConfigCache.app_provisioned
-            ? 'Pair this device over Bluetooth in the HyGrow mobile app to enable cloud uploads.'
-            : 'Readings are available locally in Web Doctor.';
-    }
-    document.getElementById('settings-cloud-paired')?.classList.toggle('hidden', !paired);
     document.getElementById('settings-cloud-timing')?.classList.toggle('hidden', !paired);
-    if (!paired) {
-        const toggle = document.getElementById('cfg-cloud-enabled');
-        if (toggle) toggle.checked = lastConfirmedCloudEnabled;
-        const feedback = document.getElementById('cloud-action-status');
-        if (feedback) {
-            feedback.textContent = '';
-            feedback.classList.add('hidden');
-        }
-    }
-}
-
-function updateCloudDraft() {
-    const toggle = document.getElementById('cfg-cloud-enabled');
-    const save = document.getElementById('btn-save-cloud');
-    const discard = document.getElementById('btn-discard-cloud');
-    cloudEnabledDirty = !!(cloudPaired && toggle && toggle.checked !== lastConfirmedCloudEnabled);
-    if (save) save.disabled = cloudSubmitting || !cloudEnabledDirty;
-    if (discard) {
-        discard.classList.toggle('hidden', !cloudEnabledDirty);
-        discard.disabled = cloudSubmitting;
-    }
-    updateUnsavedChanges();
 }
 
 function updateConfigForm(msg) {
@@ -1635,7 +1560,7 @@ function updateConfigForm(msg) {
     document.getElementById('settings-app-pairing-note')?.classList.toggle('hidden', !appProvisioned);
     globalConfigCache = msg;
     hasConfigSnapshot = true;
-    updateCloudAvailability(msg.cloud_paired === true);
+    updateCloudTimingAvailability(msg.cloud_paired === true);
 
     Object.entries(SETTINGS_FIELDS.network).forEach(([id, key]) => {
         const el = document.getElementById(id);
@@ -1651,12 +1576,7 @@ function updateConfigForm(msg) {
     // into the DOM.
 
     lastConfirmedDemo = !!msg.demo;
-    lastConfirmedCloudEnabled = !!msg.cloud_en;
     if (!featuresDirty && document.getElementById('cfg-demo-mode')) document.getElementById('cfg-demo-mode').checked = lastConfirmedDemo;
-    const cloudToggle = document.getElementById('cfg-cloud-enabled');
-    if (cloudToggle && (!cloudEnabledDirty || !cloudPaired)) cloudToggle.checked = lastConfirmedCloudEnabled;
-    updateCloudDraft();
-    renderCloudStatus();
 
     // Demo Mode toggle duplicated on the per-sensor and dual-sensor pages
     // (see handleSensorPageDemoToggle() further
@@ -1869,18 +1789,6 @@ function updateCalibrationGating() {
         window.resetPhWizardForGating();
     }
     phCalibrationWasReady = phEnabled;
-}
-
-// Escapes text that will be inserted into innerHTML so device-supplied
-// strings (log messages, sensor names echoed back, etc.) are always
-// rendered as plain text and never parsed as markup. Used anywhere a
-// WS-sourced string is interpolated into innerHTML across this file —
-// see updateTerminal() and the terminal-log lines in handleToggle() /
-// the sensor-enable handler below.
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = String(str);
-    return div.innerHTML;
 }
 
 // Smart autoscroll (Part 6.2) — how close to the bottom (in px) still counts
@@ -2292,58 +2200,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ------------------------------------------------------------------
-    const cloudToggle = document.getElementById('cfg-cloud-enabled');
-    const saveCloud = document.getElementById('btn-save-cloud');
-    const checkCloud = document.getElementById('btn-check-cloud');
-    const cloudActionStatus = document.getElementById('cloud-action-status');
-
-    const showCloudAction = (message, failed = false) => {
-        cloudActionStatus.textContent = message;
-        cloudActionStatus.classList.toggle('hidden', !message);
-        cloudActionStatus.classList.toggle('text-error', failed);
-    };
-
-    cloudToggle?.addEventListener('change', () => {
-        showCloudAction('');
-        updateCloudDraft();
-    });
-    document.getElementById('btn-discard-cloud')?.addEventListener('click', () => {
-        cloudToggle.checked = lastConfirmedCloudEnabled;
-        showCloudAction('');
-        updateCloudDraft();
-    });
-    saveCloud?.addEventListener('click', async () => {
-        if (cloudSubmitting || !cloudPaired || !cloudEnabledDirty) return;
-        const enabled = cloudToggle.checked;
-        cloudSubmitting = true;
-        updateCloudDraft();
-        showCloudAction('Saving upload setting…');
-        try {
-            await sendCommand({ command: 'save_features', cloud_en: enabled });
-            lastConfirmedCloudEnabled = enabled;
-            renderCloudStatus();
-            showCloudAction('Upload setting saved.');
-        } catch (error) {
-            showCloudAction(error.message, true);
-        } finally {
-            cloudSubmitting = false;
-            updateCloudDraft();
-        }
-    });
-    checkCloud?.addEventListener('click', async () => {
-        checkCloud.disabled = true;
-        showCloudAction('Checking the last upload…');
-        try {
-            await sendCommand({ command: 'test_cloud' });
-            showCloudAction('Last upload succeeded.');
-        } catch (error) {
-            showCloudAction(error.message, true);
-        } finally {
-            checkCloud.disabled = false;
-        }
-    });
-
-    // ------------------------------------------------------------------
     // Client-side pin validation (Part 4 / 5.5) — validateAllPinFields()
     // itself is defined at module scope (near updateConfigForm) so it can
     // also be called after a fresh "config" frame lands. Just wire up the
@@ -2362,7 +2218,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ------------------------------------------------------------------
     // Save Pinout Config / Discard Changes (Part 5.9b) — staged like Feature
-    // Flags and Cloud telemetry above, but this card buffers TWO kinds of
+    // Flags above, but this card buffers TWO kinds of
     // field together: the 8 pin number inputs (unchanged payload shape,
     // still save_pins) and the 6 per-sensor Enabled toggles (save_sensor_enabled,
     // one command per changed sensor — the server only accepts one sensor id
@@ -3003,7 +2859,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ------------------------------------------------------------------
-    // Save only the Demo Mode flag. The cloud card saves its own flag.
     const sendFeatureFlags = (flags) => {
         const payload = { command: 'save_features', ...flags };
         return sendCommand(payload).then((msg) => {

@@ -2,7 +2,6 @@
 #include "coolify_tls.h"
 #include "pairing_crypto.h"
 #include "pairing_outbox.h"
-#include "firebase_tls.h"
 #include "state.h"
 #include "task_network_internal.h"
 #include "telemetry.h"
@@ -46,8 +45,8 @@ struct Credentials {
     char password[65] {};
     char claimId[65] {};
     char ownerUid[129] {};
-    char firebaseUid[129] {};
-    char refreshToken[1024] {}; // Only Firebase-based enrollment stores one.
+    uint8_t reservedIdentity[129] {};
+    uint8_t reservedAuth[1024] {}; // Keep the persisted record layout for existing boards.
     uint8_t lanKey[32] {};
 };
 
@@ -477,19 +476,14 @@ void failClaim(const char *reason)
     connect(prior);
 }
 
-int post(const String &url, const String &payload, String &reply, const String &bearer = "",
-         const char *contentType = "application/json")
+int post(const String &url, const String &payload, String &reply, const String &bearer = "")
 {
     if (!url.startsWith("https://") || !epochMs() || WiFi.status() != WL_CONNECTED) return 0;
     WiFiClientSecure client;
-    const bool googleIdentity = url.startsWith("https://identitytoolkit.googleapis.com/") ||
-        url.startsWith("https://securetoken.googleapis.com/");
 #ifdef HYGROW_SETUP_ROOT_CA
-    client.setCACert(googleIdentity ? FIREBASE_ROOT_CA : HYGROW_SETUP_ROOT_CA);
+    client.setCACert(HYGROW_SETUP_ROOT_CA);
 #else
-    const bool coolify = url.startsWith("https://hygrow-india.duckdns.org/") ||
-        url.startsWith("https://hygrow-india.duckdns.org:443/");
-    client.setCACert(!googleIdentity && coolify ? COOLIFY_ROOT_CA : FIREBASE_ROOT_CA);
+    client.setCACert(COOLIFY_ROOT_CA);
 #endif
     client.setHandshakeTimeout(6);
     HTTPClient http;
@@ -498,7 +492,7 @@ int post(const String &url, const String &payload, String &reply, const String &
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     if (!http.begin(client, url)) return 0;
     if (bearer.length()) http.addHeader("Authorization", "Bearer " + bearer);
-    http.addHeader("Content-Type", contentType);
+    http.addHeader("Content-Type", "application/json");
     const int code = http.POST(payload);
     if (code >= 200 && code < 300 && http.getSize() <= 8192) reply = http.getString();
     http.end();
@@ -553,20 +547,6 @@ bool parseBackendToken(JsonVariantConst data, CloudAccessToken &out)
     return setAccessToken(out, bearer, data["expiresIn"].as<uint32_t>());
 }
 
-bool parseFirebaseToken(const String &reply, Credentials &record, bool refresh, CloudAccessToken &out)
-{
-    JsonDocument data;
-    if (reply.length() > 8192 || deserializeJson(data, reply, DeserializationOption::NestingLimit(3))) return false;
-    const char *uid = (refresh ? data["user_id"] : data["localId"]) | "";
-    const char *id = (refresh ? data["id_token"] : data["idToken"]) | "";
-    const char *expires = (refresh ? data["expires_in"] : data["expiresIn"]) | "";
-    const unsigned long seconds = strtoul(expires, nullptr, 10);
-    if (strcmp(uid, record.firebaseUid) != 0 || !*id || strlen(id) > 7000 || seconds < 60 || seconds > 3600 ||
-        !copyValue(refresh ? data["refresh_token"] : data["refreshToken"], record.refreshToken, sizeof(record.refreshToken)))
-        return false;
-    return setAccessToken(out, id, seconds);
-}
-
 bool complete(const Credentials &input, Credentials &result, bool &rejected, CloudAccessToken &out)
 {
     JsonDocument body;
@@ -583,23 +563,9 @@ bool complete(const Credentials &input, Credentials &result, bool &rejected, Clo
         identity["deviceId"].as<String>() != id ||
         !identity["ownershipEpoch"].is<uint32_t>() ||
         identity["ownershipEpoch"].as<uint32_t>() != input.ownershipEpoch) return false;
+    if (!parseBackendToken(identity.as<JsonVariantConst>(), out)) return false;
     result = input;
-    if (!copyValue(identity["firebaseUid"], result.firebaseUid, sizeof(result.firebaseUid)) ||
-        !validId(result.firebaseUid, sizeof(result.firebaseUid) - 1)) return false;
-    if (!identity["backendToken"].isUnbound())
-    {
-        memset(result.refreshToken, 0, sizeof(result.refreshToken));
-        return parseBackendToken(identity.as<JsonVariantConst>(), out);
-    }
-    const char *customToken = identity["customToken"] | "";
-    if (!*customToken || strlen(customToken) > 7000 || !strlen(FALLBACK_FIREBASE_API_KEY)) return false;
-    JsonDocument grant;
-    grant["token"] = customToken;
-    grant["returnSecureToken"] = true;
-    reply = "";
-    const int exchange = post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=" +
-                              String(FALLBACK_FIREBASE_API_KEY), jsonString(grant), reply);
-    return exchange >= 200 && exchange < 300 && parseFirebaseToken(reply, result, false, out);
+    return true;
 }
 
 bool renewBackendToken(const Credentials &record, CloudAccessToken &out)
@@ -625,36 +591,14 @@ bool renewBackendToken(const Credentials &record, CloudAccessToken &out)
         parseBackendToken(response.as<JsonVariantConst>(), out);
 }
 
-bool renewFirebaseToken(Credentials &record, CloudAccessToken &out)
-{
-    if (!strlen(FALLBACK_FIREBASE_API_KEY)) return false;
-    String grant = "grant_type=refresh_token&refresh_token=";
-    for (const unsigned char *c = reinterpret_cast<const unsigned char *>(record.refreshToken); *c; ++c)
-    {
-        char encoded[4];
-        snprintf(encoded, sizeof(encoded), "%%%02X", static_cast<unsigned>(*c));
-        grant += encoded;
-    }
-    String reply;
-    const int code = post("https://securetoken.googleapis.com/v1/token?key=" +
-                          String(FALLBACK_FIREBASE_API_KEY), grant, reply, "", "application/x-www-form-urlencoded");
-    return code >= 200 && code < 300 && parseFirebaseToken(reply, record, true, out);
-}
-
-bool token(Credentials &record)
+bool token(const Credentials &record)
 {
     if (s_token.value.length() && millis() - s_token.refreshedAt < s_token.ttlMs) return true;
     s_token = {};
     CloudAccessToken renewed;
-    const bool valid = record.refreshToken[0] ? renewFirebaseToken(record, renewed) : renewBackendToken(record, renewed);
-    if (!valid) return false;
+    if (!renewBackendToken(record, renewed)) return false;
     Lock lock;
     if (strcmp(s_current.claimId, record.claimId) != 0 || s_resetRequested) return false;
-    if (strcmp(s_current.refreshToken, record.refreshToken) != 0)
-    {
-        if (!persist("owner", record)) return false;
-        s_current = record;
-    }
     s_token = std::move(renewed);
     return true;
 }
@@ -752,7 +696,6 @@ const char *pairingCloudLastError()
 {
     if (!s_enabled) return "This board is local-only.";
     if (!s_lock || !s_storageReady) return "Cloud setup storage is unavailable.";
-    if (!currentConfig.cloud_enabled) return "Cloud uploads are disabled.";
     if (WiFi.status() != WL_CONNECTED) return "Waiting for Wi-Fi.";
     const char *error = s_cloudError;
     return error ? error : "";
@@ -1023,7 +966,7 @@ void pairingCloudWork()
     }
     if (!pair)
     {
-        if (record.ownershipEpoch && currentConfig.cloud_enabled)
+        if (record.ownershipEpoch)
         {
             selectTelemetryOutbox(record.ownershipEpoch);
             SavedTelemetry reading{};

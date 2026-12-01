@@ -379,7 +379,6 @@ void state_init()
 
   // Keep the stored upload preference across firmware updates.
   currentConfig.demo_mode        = prefs.getBool("demo", DEFAULT_DEMO_MODE);
-  currentConfig.cloud_enabled    = prefs.getBool("fb_en", DEFAULT_CLOUD_ENABLED);
 
   // Feature flags — one NVS key per sensor: "en_0" .. "en_N". Each sensor's
   // default comes from DEFAULT_SENSOR_ENABLED[i] in config.h. This only
@@ -511,7 +510,6 @@ bool state_save()
   }
 
   ok &= prefs.putBool("demo", currentConfig.demo_mode) > 0;
-  ok &= prefs.putBool("fb_en", currentConfig.cloud_enabled) > 0;
 
   if (!ok)
   {

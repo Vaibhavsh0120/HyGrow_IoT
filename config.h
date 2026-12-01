@@ -38,9 +38,6 @@
 #ifndef FALLBACK_ADMIN_PASS
 #error "secrets.h is missing FALLBACK_ADMIN_PASS — see example.secrets.h. Set it to \"\" explicitly if you want the device to boot Unconfigured (Set Password modal) rather than omitting it."
 #endif
-#ifndef FALLBACK_FIREBASE_API_KEY
-#error "Define FALLBACK_FIREBASE_API_KEY in secrets.h. Leave it empty for direct Coolify authentication."
-#endif
 #ifndef FALLBACK_DEMO_MODE
 #error "secrets.h is missing FALLBACK_DEMO_MODE — see example.secrets.h. Set it to true or false explicitly."
 #endif
@@ -122,7 +119,6 @@ enum SensorID
 
 // ---------- Feature flags ----------
 #define DEFAULT_DEMO_MODE FALLBACK_DEMO_MODE // [NVS] demo — see secrets.h
-#define DEFAULT_CLOUD_ENABLED true            // [NVS] fb_en
 
 // ---------- Demo mode pin sentinel ----------
 // A sentinel GPIO number, never a real pin, assigned to every sensor's pin

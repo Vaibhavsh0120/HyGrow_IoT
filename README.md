@@ -49,7 +49,7 @@ flowchart LR
     Discovery["Discovery client"] <-->|UDP port 39400 for unenrolled boards| Network
     Network <-->|Encrypted LAN status| App["HyGrow mobile app for paired boards"]
     Network -->|Paired telemetry uploads| API["HyGrow backend"]
-    API -->|Latest readings and crop history| Cloud["Firestore"]
+    API -->|Latest readings and crop history| Cloud["PostgreSQL on Oracle"]
 ```
 
 The sensor task produces readings independently of network work. Local HTTP,
@@ -291,21 +291,18 @@ requires the current password. Config frames and boot logs omit secrets.
 
 ## Paired cloud telemetry
 
-After pairing, use **Web Doctor → Settings → Cloud telemetry** to control
-**Upload sensor readings**. Unpaired boards keep readings local. The board
-authenticates and sends signed telemetry to the HyGrow API. The Coolify API
-issues short-lived device tokens. The firmware keeps them in memory and
-requests new ones with the enrolled board key after expiry or restart. A
-legacy Firebase-backed API uses the optional Firebase public API key and
-the board's saved Firebase refresh credential.
+Paired boards upload signed telemetry automatically to the HyGrow API on
+Oracle. Unpaired boards keep readings local. The API issues short-lived device
+tokens. The firmware keeps them in memory and requests new ones using the
+enrolled board key after expiry or restart. Web Doctor's Timing settings include
+the upload interval for paired boards.
 
 Cloud connections verify TLS certificate chains. The cloud worker starts
 network time synchronization and waits for a valid clock without blocking the
 local dashboard. Networks that block SNTP can prevent cloud uploads, while
 local telemetry remains available. The firmware trusts Let's Encrypt's ISRG
-roots for `https://hygrow-india.duckdns.org` and Google Trust Services roots
-for Firebase. Use `HYGROW_SETUP_ROOT_CA` if a different API origin needs a
-different CA.
+roots for `https://hygrow-india.duckdns.org`. Use `HYGROW_SETUP_ROOT_CA` if a
+different API origin needs a different CA.
 
 An enrolled device buffers up to 24 hours of measured readings during an
 outage. After a cold start, it uses uptime to record samples until its clock
@@ -318,8 +315,7 @@ sensor produces a null reading and its own health status.
 
 Local status, dashboard updates and cloud uploads use the same completed
 sensor sample. Cloud requests run on a separate worker so internet timeouts
-do not hold up local updates. The dashboard shows upload availability and
-identity or connection errors separately from local connectivity.
+do not hold up local updates. Inspect upload errors in Web Doctor's terminal.
 
 ### Device name and pairing
 
@@ -335,11 +331,11 @@ requires internet so the backend can confirm the owner and issue credentials
 for the board's permanent UID. Rename the board from the app without
 changing its Device ID or UID.
 
-The paired board sends signed readings to the Express API. The API checks
-the board's identity and ownership, stores the latest reading, and records
-measured history for the crop cycle that was active at capture.
-The app subscribes to the latest reading in Firestore and requests crop
-history through Express.
+The board sends signed readings to `/api/device-setup/telemetry`. The API
+checks the board's identity and pairing generation, saves its latest reading in
+PostgreSQL, and assigns measured history to each account's crop cycle at
+capture time. In Cloud mode, the app reads both the latest sample and crop
+history through the API.
 
 ### Telemetry layout
 
@@ -357,8 +353,8 @@ The firmware refreshes its sensor maps with each sample. Unavailable readings
 are `null`. The local status schema reports sample timing from the board and
 uses `null` for the cloud receipt timestamp.
 
-Deploy the matching backend and app reader before flashing this firmware for
-cloud use. Firebase deployments also require the matching Firestore rules.
+Deploy the matching Coolify backend and app reader before flashing this firmware
+for cloud use.
 
 ## Recovery and troubleshooting
 

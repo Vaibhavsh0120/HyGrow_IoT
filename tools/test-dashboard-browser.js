@@ -48,57 +48,25 @@ fs.mkdirSync(output, { recursive: true });
             assert.equal(await page.locator('#' + id).getAttribute('placeholder'), 'Empty');
         }
         const send = msg => page.evaluate(value => onMessage({ data: JSON.stringify(value) }), msg);
-        const configuration = { type: 'config', demo: false, cloud_en: false,
+        const configuration = { type: 'config', demo: false,
             pins: [2,6,7,4,1,8,9,5], s_en: [true,true,true,true,true,true],
             int_read: 2000, int_ws: 1000, int_vit: 2000, int_cloud: 30000 };
         const vitals = { type: 'vitals', rssi: -60, free_heap: 210000, uptime: 60, wifi_status: 'connected' };
+        assert.ok(await page.evaluate(() => new URL(gateway).host === window.location.host));
         await send({ ...configuration, app_provisioned: false, cloud_paired: false });
-        assert.equal(await page.locator('#settings-cloud-local').isVisible(), true);
         assert.equal(await page.locator('#settings-network-card').isVisible(), true);
-        assert.equal(await page.locator('#settings-cloud-paired').isVisible(), false);
         assert.equal(await page.locator('#settings-cloud-timing').isVisible(), false);
         assert.equal(await page.getByRole('tab', {name:'Pair Device', exact:true}).count(), 0);
-        assert.equal(await page.locator('#page-10, #cfg-fb-pass, #cfg-fb-api').count(), 0);
+        assert.equal(await page.locator('#page-10, #cfg-fb-pass, #cfg-fb-api, #settings-cloud-card, #cfg-cloud-enabled').count(), 0);
 
-        await send({ ...configuration, app_provisioned: true, cloud_paired: false, cloud_en: true });
-        assert.match(await page.locator('#settings-cloud-local').innerText(), /Bluetooth in the HyGrow mobile app/);
-        assert.equal(await page.locator('#settings-cloud-paired').isVisible(), false);
+        await send({ ...configuration, app_provisioned: true, cloud_paired: false });
         assert.equal(await page.locator('#settings-network-card').isVisible(), false);
-        await send({ ...vitals, cloud_paired: true, cloud_ready: true, cloud_last_ok_ms: 57000 });
-        assert.equal(await page.locator('#settings-cloud-paired').isVisible(), true);
-        await send({ ...configuration, app_provisioned: true, cloud_paired: true, cloud_en: true });
-        assert.equal(await page.locator('#settings-cloud-local').isVisible(), false);
-        assert.equal(await page.locator('#settings-network-card').isVisible(), false);
-        assert.equal(await page.locator('#settings-cloud-paired').isVisible(), true);
+        assert.equal(await page.locator('#settings-cloud-timing').isVisible(), false);
+        await send({ ...vitals, cloud_paired: true });
+        assert.equal(await page.locator('#settings-cloud-timing').isVisible(), true);
+        await send({ ...configuration, app_provisioned: true, cloud_paired: true });
         assert.equal(await page.getByLabel('Cloud upload interval (ms)').inputValue(), '30000');
-        const upload = page.getByRole('checkbox', { name: 'Upload sensor readings' });
-        const uploadLabel = page.getByText('Upload sensor readings', { exact: true });
-        assert.equal(await upload.isChecked(), true);
-        assert.equal(await page.locator('#btn-save-cloud').isDisabled(), true);
-
-        await uploadLabel.click();
-        await send({ ...configuration, app_provisioned: true, cloud_paired: true, cloud_en: true });
-        assert.equal(await upload.isChecked(), false, 'a device status refresh cannot erase a staged choice');
-        await page.locator('#btn-discard-cloud').click();
-        assert.equal(await upload.isChecked(), true);
-        await uploadLabel.click();
-        await page.getByRole('button', { name: 'Save upload setting' }).click();
-        await page.waitForFunction(() => pendingCommands.some(p => p.command === 'save_features'));
-        assert.deepEqual(commands.find(cmd => cmd.command === 'save_features'), { command: 'save_features', cloud_en: false });
-        await send({ type: 'command_result', command: 'save_features', ok: true });
-        await page.getByText('Upload setting saved.', { exact: true }).waitFor();
-        assert.equal(await page.locator('#cloud-status-text').textContent(), 'Cloud uploads paused');
-
-        await send({ ...configuration, app_provisioned: true, cloud_paired: true, cloud_en: true });
-        await send({ ...vitals, cloud_ready: true, cloud_last_ok_ms: 57000 });
-        assert.equal(await page.locator('#cloud-status-text').textContent(), 'Last upload 3s ago');
-        await send({ ...vitals, cloud_ready: false, cloud_last_error: 'The cloud service is unavailable.' });
-        assert.equal(await page.locator('#cloud-status-text').textContent(), 'The cloud service is unavailable.');
-        await page.getByRole('button', { name: 'Check cloud status' }).click();
-        await page.waitForFunction(() => pendingCommands.some(p => p.command === 'test_cloud'));
-        assert.ok(commands.some(cmd => cmd.command === 'test_cloud'));
-        await send({ type: 'command_result', command: 'test_cloud', ok: false, error: 'Waiting for Wi-Fi.' });
-        await page.getByText('Waiting for Wi-Fi.', { exact: true }).waitFor();
+        assert.equal(await page.getByRole('checkbox', { name: 'Upload sensor readings' }).count(), 0);
 
         for (const width of [320,390]) {
             await page.setViewportSize({width,height:844});
@@ -145,7 +113,7 @@ fs.mkdirSync(output, { recursive: true });
         assert.equal(await page.locator('textarea').count(), 0);
         const states = [];
         const captureFile = process.env.HYGROW_SPACING_SCRIPT;
-        const cloudCaptureFile = process.env.HYGROW_CLOUD_SPACING_SCRIPT;
+        const settingsCaptureFile = process.env.HYGROW_CLOUD_SPACING_SCRIPT;
         for (const theme of ['dark', 'light']) {
             await page.evaluate(value => {
                 const select = document.getElementById('cfg-theme-select');
@@ -215,7 +183,7 @@ fs.mkdirSync(output, { recursive: true });
             tds: null, temp: null, hum: null, w_t: 22,
             sensorStatus: { tds: { ...health, enabled: false }, dht: { ...health, state: 'failing' }, water_temp: health, light: health, water_level: health, ph: { ...health, enabled: false } },
         };
-        await send({ ...configuration, app_provisioned: true, cloud_paired: true, cloud_en: true });
+        await send({ ...configuration, app_provisioned: true, cloud_paired: true });
         await send(sample);
         await send({ ...vitals, cloud_ready: true, cloud_last_ok_ms: 57000 });
         for (const id of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
@@ -240,14 +208,13 @@ fs.mkdirSync(output, { recursive: true });
                     assert.ok(overflow <= 1, `tab ${id} overflows at ${theme}/${width}: ${overflow}px`);
                     if ([0, 7, 8].includes(id)) await page.screenshot({ path: path.join(output, `page-${id}-${theme}-${width}.png`) });
                     if (id === 8) {
-                        const cloudCard = page.locator('#settings-cloud-card');
-                        await cloudCard.scrollIntoViewIfNeeded();
-                        await cloudCard.screenshot({ path: path.join(output, `cloud-settings-${theme}-${width}.png`) });
-                        if (cloudCaptureFile) {
+                        const settings = page.locator('#page-8');
+                        await settings.scrollIntoViewIfNeeded();
+                        if (settingsCaptureFile) {
                             await page.evaluate(() => { window.__name = fn => fn; });
-                            const state = await page.evaluate(fs.readFileSync(cloudCaptureFile, 'utf8'));
+                            const state = await page.evaluate(fs.readFileSync(settingsCaptureFile, 'utf8'));
                             states.push({ ...state, elements: state.elements.filter(el => !(el.rect.width <= 1 && el.rect.height <= 1 && el.style?.position === 'absolute')),
-                                name: `cloud-settings-${theme}-${width}` });
+                                name: `settings-${theme}-${width}` });
                         }
                     }
                 }

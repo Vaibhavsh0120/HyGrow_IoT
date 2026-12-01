@@ -8,8 +8,8 @@ import tempfile
 root = Path(__file__).resolve().parent.parent
 source = (root / "src/core/device_pairing.cpp").read_text(encoding="utf-8")
 token_type = source[source.index("struct CloudAccessToken"):source.index("enum class JoinState")]
-parsers = source[source.index("bool setAccessToken"):source.index("bool parseFirebaseToken")]
-renewal = source[source.index("bool renewBackendToken"):source.index("bool renewFirebaseToken")]
+parsers = source[source.index("bool setAccessToken"):source.index("bool complete(")]
+renewal = source[source.index("bool renewBackendToken"):source.index("bool token(")]
 fixture = r'''
 #include <ArduinoJson.h>
 #include <cstdio>
