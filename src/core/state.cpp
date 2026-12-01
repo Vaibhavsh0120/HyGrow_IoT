@@ -461,6 +461,18 @@ bool state_clear_wifi()
   return true;
 }
 
+bool state_load_water_level_calibration(WaterLevelCalibration &calibration)
+{
+  return prefs.isKey("wl_cal") &&
+      prefs.getBytes("wl_cal", &calibration, sizeof(calibration)) == sizeof(calibration);
+}
+
+bool state_save_water_level_calibration(const WaterLevelCalibration &calibration)
+{
+  // Store both endpoints and their pin assignment as a single record.
+  return prefs.putBytes("wl_cal", &calibration, sizeof(calibration)) == sizeof(calibration);
+}
+
 bool state_save()
 {
   bool ok = true;

@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.3**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.4**, telemetry schema: **1**, discovery protocol: **1**.
 This handoff describes the firmware interfaces used by the HyGrow app.
 
 ## Message to the app developer
@@ -51,7 +51,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.3",
+  "firmwareVersion": "3.2.4",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -92,7 +92,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.3",
+  "firmwareVersion": "3.2.4",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -126,7 +126,7 @@ Example values below are illustrative, not measurements from a physical board:
 | `humidity` | Relative humidity in % |
 | `water_temp_c` | Water temperature in °C |
 | `lux` | Light level in lux |
-| `wl_percent` | Water level in % |
+| `wl_percent` | Water level in %, based on the installed probe's empty and full calibration |
 | `ph_val` | pH |
 | `ph_voltage_mv` | Additive calibration field: calibrated ADC millivolts for a healthy real pH sample; null while simulated/unavailable |
 | `vpd_kpa` | Derived from DHT temperature/humidity, in kPa |
@@ -135,6 +135,8 @@ All eight display keys and the raw calibration key always exist. **Unavailable r
 or the previous good value.** Disabled, waiting and failed sensors give null;
 nonfinite numerical values also give null. DHT failure invalidates air
 temperature, humidity and VPD together. Handle zero as a valid number.
+An enabled real water-level probe that responds before calibration reports
+`waiting` with a null `wl_percent`. An open signal reports `failing`.
 
 Each sensor's `state` is `disabled`, `waiting`, `healthy` or `failing`.
 `simulated` distinguishes demo readings; demo readings still travel through

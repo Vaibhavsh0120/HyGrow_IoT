@@ -545,6 +545,8 @@ void initSensorTask()
 void sensorTaskLoop()
 {
   static uint32_t lastRead = 0;
+  if (sensor_wl_poll_calibration(Serial, currentConfig.sensor_enabled[S_WL] && !sensorPinIsDemo(S_WL)))
+    s_kick = true;
   uint32_t now = millis();
   if (s_kick || (now - lastRead) >= currentConfig.interval_read_ms)
   {

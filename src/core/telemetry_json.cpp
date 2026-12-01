@@ -7,6 +7,7 @@ uint8_t telemetrySensorStatus(const TelemetrySnapshot &s, SensorID id)
     if (!s.sampleSequence) return 3;
     if (s.sensors.last_err[id][0]) return 2;
     if (!s.sensors.last_ok_ms[id]) return 3;
+    if (id == S_WL && !std::isfinite(s.sensors.wl_percent)) return 3;
     return 1;
 }
 

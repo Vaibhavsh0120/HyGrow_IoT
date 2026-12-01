@@ -10,6 +10,7 @@
 // lives in ESPAsyncWebServer.h, pulled in by task_network.h/task_network_internal.h,
 // which is where state.cpp gets it from.
 class AsyncWebSocketClient;
+class Stream;
 
 // ---------- Runtime config (mirrors NVS) ----------
 struct ConfigState
@@ -121,6 +122,17 @@ extern ConfigState currentConfig;
 extern SensorState currentSensors;
 extern VitalsState currentVitals;
 
+struct WaterLevelCalibration
+{
+  uint16_t emptyMv;
+  uint16_t fullMv;
+  uint8_t signalPin;
+  uint8_t powerPin;
+};
+
+bool state_load_water_level_calibration(WaterLevelCalibration &calibration);
+bool state_save_water_level_calibration(const WaterLevelCalibration &calibration);
+
 // Sensor helper forward declarations — task_sensor.cpp is the single
 // source of truth for hardware I/O and is the only caller of these.
 // Each sensor_*_init() returns true iff the sensor is ready to be read
@@ -137,7 +149,9 @@ bool sensor_ph_read(float ph_offset, float ph_slope, float &ph_value);
 bool sensor_lux_init(); // returns true only if a BH1750 actually ACKed on I2C
 bool sensor_lux_read(float &lux);
 void sensor_wl_init();
+// A connected probe can read successfully before tank percentage is calibrated.
 bool sensor_wl_read(float &percent);
+bool sensor_wl_poll_calibration(Stream &console, bool enabled);
 
 // ---------- API ----------
 void state_init();          // mount NVS, load config (defaults from config.h if unset)

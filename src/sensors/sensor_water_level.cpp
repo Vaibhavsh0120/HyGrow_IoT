@@ -12,10 +12,11 @@
  */
 #include "../core/state.h"
 #include <Arduino.h>
+#include <cstring>
 #include "analog_input.h"
 
-// 12-bit ADC on ESP32-S3 (replaced with hardware mv)
-#define MAX_VOLTAGE_MV 3300.0f
+static constexpr int WL_MAX_CALIBRATION_MV = 3100;
+static constexpr int WL_MIN_CALIBRATION_SPAN_MV = 100;
 
 // Give the switched probe and its output time to settle. The old single
 // conversion at 10ms could publish a power-on transient as an empty tank.
@@ -28,6 +29,24 @@
 static bool s_wlReady = false;
 static int s_signalPin = -1;
 static int s_powerPin = -1;
+static WaterLevelCalibration s_calibration{};
+static bool s_calibrated = false;
+static int s_pendingEmptyMv = -1;
+
+static bool validEndpoints(int emptyMv, int fullMv)
+{
+    return emptyMv >= 0 && fullMv <= WL_MAX_CALIBRATION_MV &&
+           fullMv - emptyMv >= WL_MIN_CALIBRATION_SPAN_MV;
+}
+
+static float levelPercent(int millivolts)
+{
+    if (!s_calibrated)
+        return NAN;
+    const float percent = 100.0f * (millivolts - s_calibration.emptyMv) /
+                          (s_calibration.fullMv - s_calibration.emptyMv);
+    return std::max(0.0f, std::min(100.0f, percent));
+}
 
 void initWaterLevel()
 {
@@ -42,9 +61,15 @@ void initWaterLevel()
 
     pinMode(s_signalPin, INPUT);
 
+    s_pendingEmptyMv = -1;
+    s_calibrated = state_load_water_level_calibration(s_calibration) &&
+                   s_calibration.signalPin == s_signalPin && s_calibration.powerPin == s_powerPin &&
+                   validEndpoints(s_calibration.emptyMv, s_calibration.fullMv);
     s_wlReady = true;
     webLog(1, LOG_INFO, "Water level sensor initialized (Sig: " + String(s_signalPin) +
                              ", Pwr: " + String(s_powerPin) + ")");
+    if (!s_calibrated)
+        webLog(1, LOG_INFO, "Water level needs empty and full calibration over USB serial.");
 }
 
 void sensor_wl_init()
@@ -52,19 +77,12 @@ void sensor_wl_init()
     initWaterLevel();
 }
 
-float readWaterLevel()
+static int readWaterLevelMillivolts()
 {
-    // 1. Guard check: return NaN immediately if uninitialized, so
-    // sensor_wl_read() correctly reports failure instead of a false "ok" at
-    // 0.0. sensor_enabled[S_WL] is what actually decides whether this ever
-    // gets called in practice — see validateSensor()/readAll() in
-    // task_sensor.cpp.
     if (!s_wlReady)
-    {
-        return NAN;
-    }
+        return -1;
 
-    // 2. Keep every conversion inside one bounded power pulse. Discard the
+    // Keep every conversion inside one bounded power pulse. Discard the
     // first conversion after power-on/channel switching, then collect a
     // burst. Cut power before filtering; the nominal on-time is ~86ms plus
     // ADC conversion time, with the probe off between sensor cycles.
@@ -85,7 +103,7 @@ float readWaterLevel()
     const bool connected = analog_input::isDriven(s_signalPin);
     digitalWrite(s_powerPin, LOW);
     if (!connected)
-        return NAN;
+        return -1;
 
     // Sort this small stack buffer and use its middle value. Zero remains
     // a valid sample: sustained dry readings must still reach the graph.
@@ -100,24 +118,113 @@ float readWaterLevel()
         }
         samples[j + 1] = value;
     }
-    int raw_mv = samples[WL_SAMPLE_COUNT / 2];
-
-    // Map ADC voltage to the nominal output range. Calibration against the
-    // installed probe and actual water depth is needed for a tank percentage.
-    float percent = (raw_mv / MAX_VOLTAGE_MV) * 100.0f;
-
-    // Clamp to a 0-100 range.
-    if (percent < 0.0f)
-        percent = 0.0f;
-    else if (percent > 100.0f)
-        percent = 100.0f;
-
-    return percent;
+    return samples[WL_SAMPLE_COUNT / 2];
 }
 
 bool sensor_wl_read(float &percent)
 {
-    float value = readWaterLevel();
-    percent = value;
-    return !isnan(value);
+    const int millivolts = readWaterLevelMillivolts();
+    percent = millivolts >= 0 ? levelPercent(millivolts) : NAN;
+    return millivolts >= 0;
+}
+
+static bool runCalibrationCommand(Stream &console, const char *command, bool enabled)
+{
+    const bool status = std::strcmp(command, "wl status") == 0;
+    const bool empty = std::strcmp(command, "wl empty") == 0;
+    const bool full = std::strcmp(command, "wl full") == 0;
+    if (!status && !empty && !full)
+        return false;
+    if (!enabled || !s_wlReady || currentConfig.pin_wl != s_signalPin || currentConfig.pin_wl_power != s_powerPin)
+    {
+        console.println("Water level needs an enabled probe with active GPIO settings. Reboot after changing pins or Demo Mode.");
+        return false;
+    }
+    if (full && s_pendingEmptyMv < 0)
+    {
+        console.println("Capture the empty tank first with wl empty.");
+        return false;
+    }
+    if (empty)
+        s_pendingEmptyMv = -1;
+
+    const int millivolts = readWaterLevelMillivolts();
+    if (millivolts < 0)
+    {
+        console.println("Water level signal unavailable. Check probe power, ground and signal wiring.");
+        return false;
+    }
+    if (status)
+    {
+        console.printf("Water level signal: %d mV\n", millivolts);
+        if (s_calibrated)
+            console.printf("Water level: %.1f%% (empty %u mV, full %u mV)\n", levelPercent(millivolts),
+                           static_cast<unsigned>(s_calibration.emptyMv), static_cast<unsigned>(s_calibration.fullMv));
+        else
+            console.println("Water level needs calibration. Use wl empty, then wl full.");
+        return false;
+    }
+    if (empty)
+    {
+        if (!validEndpoints(millivolts, WL_MAX_CALIBRATION_MV))
+        {
+            console.printf("Empty signal is too high (%d mV). Check probe position and wiring.\n", millivolts);
+            return false;
+        }
+        s_pendingEmptyMv = millivolts;
+        console.printf("Empty captured: %d mV. Fill the tank, then enter wl full.\n", millivolts);
+        return false;
+    }
+    if (!validEndpoints(s_pendingEmptyMv, millivolts))
+    {
+        console.printf("Cannot use %d mV as full. It must be at least %d mV above empty (%d mV) and within the ADC range.\n",
+                       millivolts, WL_MIN_CALIBRATION_SPAN_MV, s_pendingEmptyMv);
+        return false;
+    }
+
+    const WaterLevelCalibration next{static_cast<uint16_t>(s_pendingEmptyMv), static_cast<uint16_t>(millivolts),
+                                    static_cast<uint8_t>(s_signalPin), static_cast<uint8_t>(s_powerPin)};
+    if (!state_save_water_level_calibration(next))
+    {
+        console.println("Could not save water level calibration. Try wl full again.");
+        return false;
+    }
+    s_calibration = next;
+    s_calibrated = true;
+    s_pendingEmptyMv = -1;
+    console.printf("Water level calibration saved (empty %u mV, full %u mV).\n",
+                   static_cast<unsigned>(next.emptyMv), static_cast<unsigned>(next.fullMv));
+    return true;
+}
+
+bool sensor_wl_poll_calibration(Stream &console, bool enabled)
+{
+    static char line[16];
+    static size_t length = 0;
+    static bool discard = false;
+    // Bound work per task pass and discard oversized commands as a whole.
+    for (int count = 0; count < 32 && console.available(); ++count)
+    {
+        const int ch = console.read();
+        if (ch < 0)
+            break;
+        if (ch == '\r' || ch == '\n')
+        {
+            const bool complete = length > 0 && !discard;
+            line[length] = '\0';
+            length = 0;
+            discard = false;
+            if (complete)
+                return runCalibrationCommand(console, line, enabled);
+        }
+        else if (ch >= ' ' && ch <= '~' && length < sizeof(line) - 1)
+        {
+            line[length++] = static_cast<char>(ch);
+        }
+        else
+        {
+            discard = true;
+        }
+    }
+    return false;
 }

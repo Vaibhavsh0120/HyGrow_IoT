@@ -93,6 +93,17 @@ int main() {
     require(dashboard["tds"] == status["tds_ppm"] && dashboard["hum"] == status["humidity"], "Dashboard aliases must equal canonical values");
     require(dashboard["s_ok"][S_TDS] == 1 && dashboard["type"] == "data", "Existing dashboard protocol must continue working");
 
+    auto waterSample = snap;
+    waterSample.sensors.wl_percent = NAN;
+    JsonDocument water;
+    writeTelemetryJson(water.to<JsonObject>(), waterSample, 1500);
+    require(water["wl_percent"].isNull() && water["sensorStatus"]["water_level"]["state"] == "waiting",
+            "Uncalibrated water level must not publish a number or look like a hardware failure");
+    waterSample.sensors.wl_percent = 0;
+    writeTelemetryJson(water.to<JsonObject>(), waterSample, 1500);
+    require(!water["wl_percent"].isNull() && water["wl_percent"] == 0 &&
+            water["sensorStatus"]["water_level"]["state"] == "healthy", "Calibrated empty tank must publish zero");
+
     snap.enabled[S_TDS] = false;
     strcpy(snap.sensors.last_err[S_DHT], "read failed");
     snap.sensors.last_ok_ms[S_WTEMP] = 0;

@@ -106,7 +106,7 @@ Physical pump control and irrigation automation are not implemented.
 
 | Sensor and example purchase link | Protocol | Default ESP32-S3 pins | Jumper cable colors | Note |
 | --- | --- | --- | --- | --- |
-| [Water level sensor](https://amzn.in/d/0cKf4nuQ) | Analog | GPIO1 S / analog output, GPIO5 power control | White signal, orange power control | Power is switched on briefly to reduce corrosion. Firmware 3.1.6 checks for an open input after each reading. The percentage is a nominal voltage scale until the installed probe is calibrated against known water depths. |
+| [Water level sensor](https://amzn.in/d/0cKf4nuQ) | Analog | GPIO1 S / analog output, GPIO5 power control | White signal, orange power control | Power is switched on briefly to reduce corrosion. Firmware checks for an open input after each reading. Calibrate the installed probe before using the percentage. |
 | [BH1750 light sensor](https://amzn.in/d/09NZHxCq) | I2C | GPIO8 SDA, GPIO9 SCL | Purple SDA, grey SCL | Ambient light sensor. |
 | [DFRobot Gravity analog TDS](https://robocraze.com/products/dfrobot-gravity-analog-tds-water-quality-sensor-meter-for-arduino) | Analog | GPIO2 A / analog output | Yellow | Readings are median-filtered. Firmware 3.1.5 publishes null when the ADC input behaves like an open lead and resumes after reconnection. |
 | [Hexonix DHT22 AM2302](https://amzn.in/d/07a1dbpF) | Digital | GPIO6 DATA | Green | Air temperature and humidity. |
@@ -190,6 +190,27 @@ for the board details.
 PlatformIO bundles the matching Web Doctor into every firmware build. For a
 routine upgrade, run the firmware upload command in step 4. This preserves
 saved settings and pairing in NVS and the telemetry queue in LittleFS.
+
+### Calibrate the water level
+
+From firmware 3.2.4, the app and Web Doctor show a water-level percentage
+after the real probe has been calibrated. Use its final mounted position
+and the nutrient solution you normally run. Exposed-trace probes measure
+the wetted part of their sensing strip, so position it across the water-depth
+range you want to monitor. The displayed value estimates depth over the
+calibrated range.
+
+1. Connect the ESP32 by USB. Open a serial monitor at 115200 baud, for example
+   `pio device monitor --baud 115200 --echo --eol LF` from this directory.
+2. With the tank empty and the sensing strip dry, type `wl empty` and press Enter.
+3. Fill the tank to its normal full mark and wait for the water to settle.
+   Type `wl full` and press Enter. The board saves both readings and updates the dashboard.
+4. Use `wl status` to see the measured voltage and verify that the full mark
+   reads 100%. Check a known lower water level as well.
+
+If the two readings differ by less than 100 mV, check the probe position,
+switched 3.3 V supply, common ground and signal wire, then repeat the captures.
+The calibration survives reboot. Calibrate again if the probe or its mount changes.
 
 ### PlatformIO troubleshooting
 
