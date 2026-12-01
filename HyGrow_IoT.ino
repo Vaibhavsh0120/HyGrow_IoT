@@ -241,23 +241,13 @@ void setup()
     // Log setup state without disclosing credentials.
     webLog(0, LOG_INFO, auth_is_configured() ? "Admin password configured." : "Admin password setup required.");
 
-    // 1a. LittleFS is mounted inside state_init(). A failed mount here means
-    // the web UI (and everything served from it) is unavailable — continuing
-    // to boot would silently start serving nothing, or a broken partial site.
-    // Halt loudly instead so a bad/missing filesystem image is obvious.
-    //
-    // This halt happens BEFORE either FreeRTOS task is created (the
-    // xTaskCreatePinnedToCore() calls are further down in setup()), and
-    // state_factory_reset()/ESP.restart() are never reached from here either
-    // — so with no filesystem, sensor init/reads and the network/web server
-    // never start at all. Nothing "keeps checking sensors" once this branch
-    // is taken; the board does nothing else but blink and wait to be
-    // re-flashed or power-cycled.
+    // The telemetry buffer requires a mounted filesystem.
+    // Preserve saved data when the partition cannot be mounted.
     if (!currentVitals.littlefs_ok)
     {
-        Serial.println("FATAL: LittleFS mount failed. The web UI cannot be served.");
+        Serial.println("FATAL: LittleFS telemetry storage could not be mounted.");
         Serial.println("Sensor and network tasks will NOT be started — halting here.");
-        Serial.println("Re-flash the filesystem image (Upload Filesystem Image) and reset the board.");
+        Serial.println("Check the filesystem before initializing or restoring it.");
         ledStatusInit();
         // Distinct solid magenta — reserved exclusively for this failure
         // mode so it's never confused with a runtime sensor-error color or

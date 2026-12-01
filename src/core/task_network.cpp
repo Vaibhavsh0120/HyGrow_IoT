@@ -17,10 +17,10 @@
 #include "telemetry.h"
 #include "local_network.h"
 #include "device_pairing.h"
+#include "web_doctor.h"
 #include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ArduinoJson.h>
-#include <LittleFS.h>
 
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
@@ -44,37 +44,11 @@ void initNetworkTask()
 
     pairingInit(server);
 
-    // Register the concrete JSON route before the catch-all static handler.
     localNetworkInit(server);
-
-    // 2. Web Server & File System
-    // NOTE: LittleFS is already mounted once in state_init() (see src/core/state.cpp),
-    // and a bad mount there now halts boot before this task ever runs. Calling
-    // LittleFS.begin() again here was redundant — it just re-returned true on an
-    // already-mounted filesystem. We reuse the vitals flag set by state_init() instead.
-    if (!currentVitals.littlefs_ok)
-    {
-        webLog(0, LOG_ERR, "LittleFS Mount Failed!");
-    }
-    else
-    {
-        server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setFilter([](AsyncWebServerRequest *request) {
-            const String &path = request->url();
-            if (path.indexOf("..") >= 0 || path.indexOf('%') >= 0) return false;
-            return path == "/" || path == "/index.html" || path == "/manifest.json" ||
-                path.startsWith("/css/") || path.startsWith("/js/") || path.startsWith("/icons/") ||
-                path.startsWith("/fonts/");
-        });
-    }
-
-    // 3. Web Server & File System Setup Complete
-    // (Native OTA Mount removed for attack surface reduction)
-
-    // 4. WebSocket Mount
+    registerWebDoctor(server);
     ws.onEvent(onWsEvent);
     server.addHandler(&ws);
 
-    // 5. Start Server
     server.begin();
     startCloudWorker();
 }

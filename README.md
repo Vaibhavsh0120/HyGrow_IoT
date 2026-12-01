@@ -36,7 +36,8 @@ flowchart LR
         Network["Local HTTP and Web Doctor WebSocket"]
         Pairing["Bluetooth pairing and cloud worker"]
         NVS[("NVS settings, calibration and saved pairing")]
-        Files[("LittleFS dashboard files and telemetry queue")]
+        WebDoctor["Web Doctor assets bundled in firmware"]
+        Files[("LittleFS telemetry queue")]
         Hardware -->|"Stable device ID"| Snapshot
         Sampling --> Snapshot
         Snapshot --> Network
@@ -44,7 +45,7 @@ flowchart LR
         NVS -->|"Pins and calibration"| Sampling
         Network <-->|"Web Doctor settings"| NVS
         Pairing <-->|"Saved owner and Wi-Fi"| NVS
-        Files -->|Serve dashboard| Network
+        WebDoctor -->|Serve dashboard| Network
         Pairing <-->|"Buffer and replay measured samples"| Files
     end
 
@@ -60,8 +61,9 @@ flowchart LR
 
 The sensor task produces readings independently of network work. Local HTTP,
 WebSocket telemetry, and cloud uploads share the same measurement snapshot.
-NVS stores board settings and pairing. LittleFS stores the dashboard files and
-buffered readings. The local dashboard and LAN telemetry work without internet.
+NVS stores board settings and pairing. LittleFS stores buffered readings. The
+firmware serves Web Doctor from its bundled assets. The local dashboard and LAN
+telemetry work without internet.
 Cloud uploads require an enrolled, paired board.
 
 ### Startup and ownership
@@ -164,11 +166,9 @@ for the board details.
    pio run -e esp32-s3-n16r8
    ```
 
-3. Generate the dashboard's compressed files, then build and upload its
-   LittleFS image:
+3. On a new board, initialize LittleFS for the telemetry queue:
 
    ```powershell
-   python tools/build-web-assets.py
    pio run -e esp32-s3-n16r8 -t uploadfs
    ```
 
@@ -187,9 +187,9 @@ for the board details.
    The embedded dashboard is available on the joined network at
    `http://HyGrow-XXXX.local/` or the address printed on the serial console.
 
-The dashboard and firmware are uploaded separately. If you only upload the
-firmware, the web page may still be an older version. The board keeps saved
-settings in NVS across normal reboots.
+PlatformIO bundles the matching Web Doctor into every firmware build. For a
+routine upgrade, run the firmware upload command in step 4. This preserves
+saved settings and pairing in NVS and the telemetry queue in LittleFS.
 
 ### PlatformIO troubleshooting
 
@@ -237,9 +237,15 @@ Select **ESP32S3 Dev Module** with these board settings:
 | PSRAM | OPI PSRAM |
 | Upload mode | UART0 / Hardware CDC |
 
-Install the dependencies from [`platformio.ini`](platformio.ini). Upload the
-sketch and use a LittleFS upload plugin to flash `data/`. Run the same Python
-asset command before the filesystem upload.
+Install the dependencies from [`platformio.ini`](platformio.ini). Before
+compiling or uploading the sketch, generate the firmware's asset header from
+the project root:
+
+```powershell
+python tools/build-web-assets.py --embed src/core/web_doctor_assets.generated.h
+```
+
+Use a LittleFS upload plugin to initialize the filesystem on a new board.
 
 For Arduino IDE or CLI, install these libraries. PlatformIO installs them
 from `platformio.ini` automatically.
@@ -388,7 +394,7 @@ for cloud use.
 | Forgot the admin password | Hold BOOT for 30 seconds and release. Pair the board again using `hygrowadmin`. |
 | Need a full factory reset | Use **Factory Reset** in the Web Doctor and type `RESET`. This also erases saved pins and calibration. |
 | Sensor disabled after boot | Check wiring. Then use that sensor's **Reset** action in Settings or enable it and save. The firmware can disable a sensor after five failed startup attempts. |
-| Dashboard missing or old | Regenerate compressed assets and upload the LittleFS image again. |
+| Dashboard missing or old | Upload the current firmware and reload Web Doctor. The `X-HyGrow-Web-Doctor-Version` response header identifies its version. |
 | Filesystem mount failed | Reflash the LittleFS image. The onboard LED shows solid magenta at boot for this problem. |
 
 ### Onboard LED signals
@@ -411,22 +417,20 @@ Disabled sensors do not count as failures.
 
 ### Regenerate web assets every time the dashboard changes
 
-The board may serve `.gz` copies instead of the source files. **After editing
-HTML, CSS, JavaScript, or Material Symbols, regenerate their compressed
-files before building or uploading LittleFS:**
+The firmware build generates both the source and gzip representations for
+Web Doctor directly from the dashboard files. After editing a dashboard asset,
+refresh the checked-in gzip copies and validate the bundle:
 
 ```powershell
 python tools/build-web-assets.py
-pio run -e esp32-s3-n16r8 -t buildfs
+python tools/test-web-assets.py
 ```
 
-The script regenerates `index.html.gz`, `style.css.gz`, `app.js.gz`,
-`charts.js.gz`, and `symbols.woff2.gz`, then checks that
-each expands to the current source. When adding or changing icon names,
+The script checks that each regenerated gzip copy expands to the current
+source. When adding or changing icon names,
 update the font with [`tools/build-icon-font.py`](tools/build-icon-font.py)
 first; that script requires an upstream Material Symbols font path (see its
-header for the exact command). Keep asset filenames short enough for
-LittleFS; the longer former font filename could not be packaged with `.gz`.
+header for the exact command).
 
 ### Where code lives
 

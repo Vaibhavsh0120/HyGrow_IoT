@@ -8,6 +8,7 @@ build/
 /.vscode
 /.pio
 HyGrow_IoT.ino.cpp
+src/core/web_doctor_assets.generated.h
 
 # Firebase — never commit service-account keys, local runtime config,
 # CLI debug logs, or installed Cloud Functions dependencies.

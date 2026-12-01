@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.2**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.3**, telemetry schema: **1**, discovery protocol: **1**.
 This handoff describes the firmware interfaces used by the HyGrow app.
 
 ## Message to the app developer
@@ -51,7 +51,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.2",
+  "firmwareVersion": "3.2.3",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -92,7 +92,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.2",
+  "firmwareVersion": "3.2.3",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -191,7 +191,7 @@ defaults. Settings about sensors can require reboot and will appear in the
 published snapshot after the next completed cycle.
 
 Paired boards send signed telemetry to the HyGrow backend. The Coolify API
-issues short-lived device tokens and accepts signed renewals. Firmware 3.2.2
+issues short-lived device tokens and accepts signed renewals. The firmware
 uses those tokens for paired cloud uploads. The backend stores the latest
 snapshot with the current ownership generation and its receipt timestamp in
 `lastUpdated`. The backend also stores measured
@@ -275,9 +275,11 @@ They cover completed snapshot publication, nulls and demo flags, request
 validation, rate limits, HTTP/cache/CORS, STA/AP/DHCP replies, and the
 separation of local networking from the paired cloud worker.
 
-Firmware and the LittleFS dashboard carry matching version metadata. Upload
-both to install a complete release, and regenerate gzip files with
-`python tools/build-web-assets.py` before building LittleFS.
+PlatformIO bundles matching Web Doctor assets into the firmware before
+compilation. A firmware upload updates both. Check the
+`X-HyGrow-Web-Doctor-Version` header on a dashboard response to confirm the
+served version. LittleFS holds the telemetry queue and is initialized during
+first setup.
 `tools/test-dashboard-browser.js` adds real DOM/browser regressions against a
 local static server with mocked device traffic; it requires Playwright.
 The host checks use simulated inputs. Verify radio behavior, sensor accuracy,
