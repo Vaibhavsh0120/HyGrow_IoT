@@ -10,11 +10,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Check dashboard assets
-        run: python tools/test-web-assets.py
+        env:
+          PREVIOUS_REVISION: ${{ github.event.before }}
+        run: python tools/test-web-assets.py --previous-revision "$PREVIOUS_REVISION"
       - run: pip install platformio==6.1.18
       - name: Compile with example configuration
         run: |

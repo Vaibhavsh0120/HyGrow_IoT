@@ -1,10 +1,12 @@
 """Validate offline dashboard assets, markup and release metadata without a board."""
+import argparse
 import gzip
 from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
 import runpy
+import subprocess
 from urllib.parse import urlsplit, unquote
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +37,32 @@ def require_local_asset(value, parent=DATA):
     assert path.is_relative_to(DATA.resolve()) and path.is_file(), f'Missing asset: {value}'
 
 
+def check_version_bump(previous_revision, version):
+    if not previous_revision or not previous_revision.strip('0'):
+        return
+
+    shipped_files = (
+        'HyGrow_IoT.ino', 'src', 'data', 'config.h', 'platformio.ini',
+        'partitions.csv', 'tools/esp32s3-toolchain.py',
+    )
+    changed = subprocess.check_output(
+        ['git', 'diff', '--name-only', previous_revision, 'HEAD', '--', *shipped_files],
+        cwd=ROOT, text=True,
+    )
+    if not changed:
+        return
+
+    previous_version = subprocess.check_output(
+        ['git', 'show', f'{previous_revision}:VERSION'], cwd=ROOT, text=True,
+    ).strip()
+    if tuple(map(int, version.split('.'))) <= tuple(map(int, previous_version.split('.'))):
+        raise SystemExit(f'Firmware or Web Doctor changed. Bump VERSION above {previous_version} and regenerate Web Doctor assets.')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--previous-revision', help='Require a version bump for firmware and Web Doctor changes since this Git revision.')
+    args = parser.parse_args()
     html = (DATA / 'index.html').read_text(encoding='utf-8')
     markup = Markup()
     markup.feed(html)
@@ -55,6 +82,7 @@ def main():
     version = re.search(r'#define HYGROW_FIRMWARE_VERSION "([^\x22]+)"', header).group(1)
     assert (ROOT / 'VERSION').read_text(encoding='utf-8').strip() == version, 'VERSION differs from firmware metadata'
     assert set(re.findall(r'\?v=([^\x22]+)', html)) == {version}, 'Dashboard cache version differs from firmware'
+    check_version_bump(args.previous_revision, version)
     print(f'Offline asset links, unique HTML IDs, manifest/fonts, {len(assets)} gzip copies, and firmware {version} metadata passed.')
 
 
