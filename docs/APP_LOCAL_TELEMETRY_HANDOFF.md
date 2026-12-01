@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.1**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.2**, telemetry schema: **1**, discovery protocol: **1**.
 This handoff describes the firmware interfaces used by the HyGrow app.
 
 ## Message to the app developer
@@ -31,10 +31,10 @@ Limited broadcast `255.255.255.255:39400` also works on networks that allow it.
 ```
 
 `requestId` is required for JSON requests: **1–64 ASCII letters, digits, `_` or
-`-`**. A UUID works. Optional `deviceId` filters replies to a configured device:
+`-`**. A UUID works. Optional `deviceId` filters replies to one board:
 
 ```json
-{"type":"hygrow_discover","version":1,"requestId":"scan_7fd94","deviceId":"grow-01"}
+{"type":"hygrow_discover","version":1,"requestId":"scan_7fd94","deviceId":"esp32-aabbccddeeff"}
 ```
 
 Requests must fit in **256 bytes**. The exact text `Where is IoT?` is supported
@@ -49,9 +49,9 @@ and source port, through the same network interface:
   "type": "hygrow_announce",
   "version": 1,
   "requestId": "scan_7fd94",
-  "deviceId": "grow-01",
+  "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.1",
+  "firmwareVersion": "3.2.2",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -67,9 +67,8 @@ IP, port and protocol version. Fetch `/status` and verify its `deviceId` and
 `hardwareId` agree before selecting that endpoint. IDs are identifiers, not
 cryptographic device authentication.
 
-`deviceId` preserves the configured local device ID. If empty, it falls
-back to `hardwareId`. Configure unique device IDs across physical boards.
-Do not treat `hardwareId` as a human-readable name. Discovery resolves the
+`deviceId` and `hardwareId` both carry this firmware's stable, eFuse-derived
+ID. Store a human-readable display name separately. Discovery resolves the
 current station address for every reply, including DHCP changes. UDP and the
 public `/status` route are for legacy, unenrolled boards.
 
@@ -90,10 +89,10 @@ Example values below are illustrative, not measurements from a physical board:
 ```json
 {
   "schemaVersion": 1,
-  "deviceId": "grow-01",
+  "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.1",
+  "firmwareVersion": "3.2.2",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -192,8 +191,8 @@ defaults. Settings about sensors can require reboot and will appear in the
 published snapshot after the next completed cycle.
 
 Paired boards send signed telemetry to the HyGrow backend. The Coolify API
-issues short-lived device tokens and accepts signed renewals. Legacy
-deployments use Firebase device credentials. The backend stores the latest
+issues short-lived device tokens and accepts signed renewals. Firmware 3.2.2
+uses those tokens for paired cloud uploads. The backend stores the latest
 snapshot with the current ownership generation and its receipt timestamp in
 `lastUpdated`. The backend also stores measured
 samples for the crop cycle that was active at capture time. Unpaired boards
@@ -232,10 +231,9 @@ new fields without weakening owner/device access restrictions.
   compatible with the app's actual framework/version. Verify support in the
   signed build; don't assume a preview client provides the needed module or
   entitlement.
-- **Browser builds:** browser JavaScript has no general raw UDP broadcast
-  transport. Use an explicitly entered/discovered-through-native IP when local
-  HTTP is permitted, or use Firestore. CORS alone does not override browser
-  mixed-content or private/local-network restrictions.
+- **Browser builds:** hosted HyGrow uses Cloud. Browser JavaScript lacks raw
+  UDP broadcast. A known-address LAN request requires the browser to permit
+  local HTTP under its mixed-content and private-network policies.
 
 The new endpoint is intentionally public, plain HTTP and read-only on the
 reachable local network. Do not port-forward it. Device IDs and UDP replies
@@ -252,8 +250,8 @@ settings and commands retain their existing WebSocket login boundary.
   kept in memory and renewed with a signed request after reboot. Enrolled
   devices can buffer up to 24 hours of measured samples for backfill after
   a network outage.
-- Web Doctor reports pairing and upload status under **Cloud telemetry**.
-  The **Upload sensor readings** preference controls paired uploads.
+- Paired uploads run automatically. Web Doctor shows their status and offers
+  an upload interval in **Timing**.
 - Discovery uses the core's asynchronous UDP implementation, bounded requests,
   same-subnet source checks and a response budget. The wildcard listener resolves
   the receiving interface afresh and retries a failed initial bind every 5s.
@@ -283,10 +281,9 @@ both to install a complete release, and regenerate gzip files with
 `tools/test-dashboard-browser.js` adds real DOM/browser regressions against a
 local static server with mocked device traffic; it requires Playwright.
 The host checks use simulated inputs. Verify radio behavior, sensor accuracy,
-Firestore rules and device performance on the target setup. Cloud requests
+and device performance on the target setup. Cloud requests
 verify TLS certificate chains and wait for network time before sending
-credentials. The Coolify origin uses the ISRG X1/X2 roots. Firebase Auth
-uses the Google Trust Services R1/R3/R4 roots.
+credentials. The Coolify origin uses the ISRG X1/X2 roots.
 SNTP is nonblocking; unavailable time or a rejected certificate keeps cloud
 uploads offline while local telemetry continues. Trust roots require maintenance
 before expiry/rotation. Physical TLS and WAN recovery still need hardware tests.
@@ -300,7 +297,7 @@ python tools/probe-local-device.py --ip 192.168.0.42
 ```
 
 On hardware, verify: router WAN disconnected while LAN remains available;
-paired uploads disabled and enabled; recovery after WAN returns; AP-only and AP+STA;
-changed DHCP lease; two boards answering; sensor disconnect/null/demo behavior;
-phone permission denial; and status/dashboard responsiveness during cloud
+paired uploads and backlog recovery after WAN returns; a changed DHCP lease;
+two boards answering; sensor disconnect/null/demo behavior; phone permission
+denial; and status/dashboard responsiveness during cloud
 timeouts. Check free heap and task stack high-water marks during that soak test.

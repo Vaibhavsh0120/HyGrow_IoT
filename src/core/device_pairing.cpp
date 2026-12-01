@@ -707,7 +707,6 @@ void pairingInit(AsyncWebServer &server)
     const String backend = HYGROW_SETUP_API_URL;
     const auto initial = telemetryRead();
     strlcpy(s_deviceId, initial.hardwareId, sizeof(s_deviceId));
-    telemetrySetDeviceId(s_deviceId);
     s_enabled = validId(s_deviceId, sizeof(s_deviceId) - 1) && backend.startsWith("https://") &&
         pairingCrypto::decode(HYGROW_SETUP_BOOTSTRAP_KEY_HEX, sizeof(s_bootstrap), s_bootstrap);
     WiFi.persistent(false);

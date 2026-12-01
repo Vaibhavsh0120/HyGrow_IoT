@@ -18,8 +18,6 @@ struct ConfigState
   char wifi_ssid[33];
   char wifi_pass[65];
 
-  char device_id[32];
-
   // Timing (ms)
   uint32_t interval_read_ms;   // sensor sample period
   uint32_t interval_ws_ms;     // websocket push period

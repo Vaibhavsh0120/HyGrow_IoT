@@ -57,14 +57,13 @@ static bool discover(const String& value, DiscoveryRequest& out) {
 int main() {
     for (int i = 0; i < S_COUNT; ++i) currentConfig.sensor_enabled[i] = true;
     currentConfig.interval_read_ms = 2000;
-    strlcpy(currentConfig.device_id, "grow-01", sizeof(currentConfig.device_id));
     telemetryInit();
     auto snap = telemetryRead();
     JsonDocument status;
     writeTelemetryJson(status.to<JsonObject>(), snap, 1000);
     require(status["sampleSequence"] == 0 && status["sampleAgeMs"].isNull(), "Boot must say waiting, without an invented sample");
     require(status["tds_ppm"].isNull() && status["sensorStatus"]["tds"]["state"] == "waiting", "Boot zeros must not look like real measurements");
-    require(status["deviceId"] == "grow-01", "Keep configured cloud device identity");
+    require(status["deviceId"] == "esp32-aabbccddeeff", "Device ID must match the hardware UID at boot");
     require(status["hardwareId"] == "esp32-aabbccddeeff", "Stable hardware identity needed for multiple devices");
 
     currentSensors.tds_ppm = 950.25f;
@@ -120,10 +119,10 @@ int main() {
     require(!discover("{}garbage", req), "Trailing data accepted");
     require(!discover(R"({"type":"hygrow_discover","version":1,"requestId":"n"}garbage)", req), "Valid JSON with trailing garbage accepted");
     require(!discover(R"({"type":"hygrow_discover","version":1,"requestId":"n\u0000x"})", req), "Embedded NUL correlation ID accepted");
-    require(discover(R"({"type":"hygrow_discover","version":1,"requestId":"n","deviceId":"grow-01"})", req), "Device filter rejected");
+    require(discover(R"({"type":"hygrow_discover","version":1,"requestId":"n","deviceId":"esp32-aabbccddeeff"})", req), "Device filter rejected");
     JsonDocument reply;
     writeDiscoveryReply(reply.to<JsonObject>(), req, snap, "192.168.0.42");
-    require(reply["deviceId"] == "grow-01" && reply["requestId"] == "n", "Discovery identity/correlation missing");
+    require(reply["deviceId"] == "esp32-aabbccddeeff" && reply["requestId"] == "n", "Discovery identity/correlation missing");
     require(reply["statusUrl"] == "http://192.168.0.42/status" && reply["port"] == 80, "Discovery endpoint incorrect");
     require(localPeerAllowed(0xc0a80005, 0xc0a8002a, 0xffffff00), "Same subnet rejected");
     require(!localPeerAllowed(0xc0a80105, 0xc0a8002a, 0xffffff00), "Routed peer accepted");
@@ -149,12 +148,9 @@ int main() {
             require(value.sensors.temp_c == value.sensors.humidity, "Torn cross-core snapshot");
     }
     producer.join();
-    telemetrySetDeviceId("grow-new");
-    auto renamed = telemetryRead();
-    require(strcmp(renamed.deviceId, "grow-new") == 0 && renamed.sampleSequence == 0, "Device ID change must wait for a fresh sample");
-    telemetryPublish(demo);
-    renamed = telemetryRead();
-    require(strcmp(renamed.deviceId, "grow-new") == 0 && renamed.sampleSequence > 0, "Fresh samples must use the new Device ID");
+    auto published = telemetryRead();
+    require(strcmp(published.deviceId, published.hardwareId) == 0 && published.sampleSequence > 0,
+            "Published samples must keep the hardware UID");
     std::cout << "Snapshot consistency, freshness, local/dashboard parity, nulls, discovery validation and rate limits passed.\n";
 }
 """

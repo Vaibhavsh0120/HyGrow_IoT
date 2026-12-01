@@ -4,7 +4,7 @@
 #include "state.h"
 #include <ArduinoJson.h>
 
-#define HYGROW_FIRMWARE_VERSION "3.2.1"
+#define HYGROW_FIRMWARE_VERSION "3.2.2"
 constexpr unsigned HYGROW_SCHEMA_VERSION = 1;
 
 // No credentials or network-dependent fields in a sensor snapshot. Only
@@ -24,7 +24,6 @@ struct TelemetrySnapshot
 };
 
 void telemetryInit(); // once, before the server or sensor task starts
-void telemetrySetDeviceId(const char *id);
 void telemetryPublish(const bool simulated[S_COUNT]); // sensor task only
 TelemetrySnapshot telemetryRead();
 uint64_t telemetryUptimeMs();

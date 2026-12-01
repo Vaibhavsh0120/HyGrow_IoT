@@ -15,7 +15,7 @@ void wsTextAllAuthed(const String& value) { payload=value; }
 String auth_get_password_for_ws() { return "fixture-admin"; }
 bool pairingEnabled() { return false; }
 bool pairingHasOwner() { return false; }
-const char *pairingDeviceId() { return currentConfig.device_id; }
+const char *pairingDeviceId() { return "esp32-aabbccddeeff"; }
 '''+serializer+r'''
 int main() {
 strcpy(currentConfig.wifi_pass,"fixture-wifi");

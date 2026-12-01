@@ -103,7 +103,6 @@ static void probe(int iface,uint32_t source=0x0500a8c0,const String& body=R"({"t
     fakeOnPacket(AsyncUDPPacket{{body.begin(),body.end()},IPAddress(source),iface});
 }
 int main() {
-    strcpy(currentConfig.device_id,"grow-01");
     currentConfig.interval_read_ms=2000;
     currentConfig.sensor_enabled[S_TDS]=true;
     currentSensors.tds_ppm=950.25;

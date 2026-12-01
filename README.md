@@ -1,8 +1,7 @@
 # HyGrow IoT
 
-The ecosystem is being developed incrementally in this repository on `main`.
-`VERSION` identifies these development milestones; the firmware has its own
-version. The separate sibling projects are maintained independently.
+`VERSION` is the source of truth for the firmware and Web Doctor asset
+version. The software and IoT repositories are maintained independently.
 
 Run all hardware-independent firmware checks with `python tools/test-all.py`
 after a PlatformIO build has installed the pinned libraries. This compiles real
@@ -11,7 +10,7 @@ device testing.
 
 HyGrow IoT is ESP32-S3 firmware for six hydroponic sensors. The board hosts
 its own web dashboard, so you can view readings and change settings on a
-local connection. Pairing and optional uploads to the HyGrow backend require
+local connection. First pairing and uploads to the HyGrow backend require
 internet access.
 
 An unenrolled board supports UDP discovery on port **39400** and read-only
@@ -31,32 +30,59 @@ flowchart LR
     Sensors["DHT22, DS18B20, BH1750, TDS, pH and water-level sensors"]
 
     subgraph Controller["ESP32-S3 controller"]
-        Sampling["Sensor task: sampling and calibration"]
-        Snapshot["Shared telemetry snapshot"]
-        Network["Network task and web services"]
-        NVS["NVS: saved settings, calibration and pins"]
-        Files["LittleFS: dashboard assets"]
+        Hardware["Factory eFuse MAC"]
+        Sampling["Sensor task with calibration and validity checks"]
+        Snapshot["Latest completed telemetry sample"]
+        Network["Local HTTP and Web Doctor WebSocket"]
+        Pairing["Bluetooth pairing and cloud worker"]
+        NVS[("NVS settings, calibration and saved pairing")]
+        Files[("LittleFS dashboard files and telemetry queue")]
+        Hardware -->|"Stable device ID"| Snapshot
         Sampling --> Snapshot
         Snapshot --> Network
-        NVS -->|Sensor configuration| Sampling
-        NVS <-->|Load and save settings| Network
+        Snapshot --> Pairing
+        NVS -->|"Pins and calibration"| Sampling
+        Network <-->|"Web Doctor settings"| NVS
+        Pairing <-->|"Saved owner and Wi-Fi"| NVS
         Files -->|Serve dashboard| Network
+        Pairing <-->|"Buffer and replay measured samples"| Files
     end
 
     Sensors --> Sampling
     Network <-->|Authenticated dashboard WebSocket| Browser["Browser: local dashboard"]
     Network -->|Read-only GET /status| Client["LAN client for unenrolled boards"]
     Discovery["Discovery client"] <-->|UDP port 39400 for unenrolled boards| Network
-    Network <-->|Encrypted LAN status| App["HyGrow mobile app for paired boards"]
-    Network -->|Paired telemetry uploads| API["HyGrow backend"]
+    Network <-->|Encrypted LAN status| App["HyGrow mobile app"]
+    App <-->|"Setup and Wi-Fi recovery over Bluetooth"| Pairing
+    Pairing -->|"Signed HTTPS telemetry"| API["HyGrow backend"]
     API -->|Latest readings and crop history| Cloud["PostgreSQL on Oracle"]
 ```
 
 The sensor task produces readings independently of network work. Local HTTP,
 WebSocket telemetry, and cloud uploads share the same measurement snapshot.
-Settings persist in NVS; the dashboard files live in LittleFS. The local dashboard
-and LAN telemetry work without internet. Cloud uploads require an enrolled,
-paired board.
+NVS stores board settings and pairing. LittleFS stores the dashboard files and
+buffered readings. The local dashboard and LAN telemetry work without internet.
+Cloud uploads require an enrolled, paired board.
+
+### Startup and ownership
+
+```mermaid
+flowchart TD
+    Boot["Boot and restore saved configuration"] --> UID["Use the eFuse-based device ID"]
+    UID --> Setup{"Backend provisioning configured?"}
+    Setup -->|No| Local["Use local Wi-Fi and offer read-only UDP and HTTP status"]
+    Setup -->|Yes| Owned{"Saved owner or in-progress claim?"}
+    Owned -->|Yes| Restore["Reconnect with saved Wi-Fi and resume the previous state"]
+    Owned -->|No| BLE["Open the Bluetooth setup window"]
+    BLE --> Claim["Receive encrypted setup and join Wi-Fi"]
+    Claim --> Confirm["Confirm the claim with the HyGrow API"]
+    Restore --> Ready["Once paired and connected, advertise private LAN status"]
+    Confirm --> Ready
+    Ready --> Upload["Send signed readings and replay eligible buffered samples"]
+```
+
+A firmware-only USB upload preserves the device ID and saved pairing. An
+ownership reset clears pairing and Wi-Fi while retaining the hardware ID.
 
 Demo Mode supplies labelled simulated readings for setup. Sensor health and sample
 freshness remain separate from network reachability. The firmware provides UDP
@@ -127,10 +153,9 @@ for the board details.
 ## First setup
 
 1. Copy [`example.secrets.h`](example.secrets.h) to `secrets.h` in the project
-   root. Set the board's unique bootstrap key and the HTTPS API origin. An
-   empty setup Device ID uses the board's stable `esp32-<eFuse MAC>` hardware
-   ID. Keep an existing enrolled ID explicitly if it differs. The backend
-   enrollment must use the resulting Device ID, hardware ID, and key. Keep
+   root. Set the board's unique bootstrap key and the HTTPS API origin. The
+   board uses its stable `esp32-<eFuse MAC>` hardware ID as its Device ID.
+   Use this ID for both identifiers when enrolling the board in the backend. Keep
    real `secrets.h` files and enrolled firmware binaries private. An empty
    admin password uses the default pairing password on an enrolled board.
 2. Build the firmware with PlatformIO:
@@ -153,7 +178,7 @@ for the board details.
    pio run -e esp32-s3-n16r8 -t upload
    ```
 
-5. Sign in to the HyGrow mobile app, open **Settings → Devices**, and select
+5. Sign in to the HyGrow mobile app, open **Settings → Manage devices**, and select
    the board from **Add device**. The board blinks when selected. Enter its Web
    Doctor password, then choose a 2.4 GHz Wi-Fi network and enter its password.
    Fresh and ownership-reset boards wait for these details over Bluetooth.
@@ -277,7 +302,7 @@ release it to turn pairing mode on or off. The onboard status light blinks
 green while pairing is open. The window closes automatically after 5 minutes.
 An enrolled board also opens a recovery window after losing Wi-Fi. Select it
 in the HyGrow app and enter the new Wi-Fi details and the current Web Doctor
-password. Change that password in **Settings → Devices** while near the board.
+password. Change that password in **Settings → Manage devices** while near the board.
 
 Hold BOOT for 30 seconds and release it to clear Wi-Fi, cloud credentials,
 and on-board ownership, restore the Web Doctor password to `hygrowadmin`,
@@ -320,12 +345,11 @@ do not hold up local updates. Inspect upload errors in Web Doctor's terminal.
 ### Device name and pairing
 
 Enroll the board in the matching HyGrow backend and flash it with its HTTPS
-backend URL, unique bootstrap key, and Device ID if it differs from the
-hardware ID. For the complete
-procedure, see the [backend enrollment guide](https://github.com/Keys-3/HyGrow_Software/blob/main/BackEnd/README.md#device-pairing-and-crop-history).
+backend URL and unique bootstrap key. Use the board's hardware ID for
+enrollment. See the [backend enrollment guide](https://github.com/Keys-3/HyGrow_Software/blob/main/Backend/README.md#device-pairing-and-crop-history).
 
 On first boot, an unowned board advertises as `HyGrow-XXXX` over Bluetooth.
-In the Android or iOS app, open **Settings → Devices** to pair, enter its
+In the Android or iOS app, open **Settings → Manage devices** to pair, enter its
 Web Doctor password, and supply the 2.4 GHz Wi-Fi details. First pairing
 requires internet so the backend can confirm the owner and issue credentials
 for the board's permanent UID. Rename the board from the app without
