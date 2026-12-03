@@ -1,95 +1,68 @@
-# HyGrow IoT
+<p align="center">
+  <img src="docs/media/hygrow-iot-banner.jpg" width="100%" alt="Illustration of an ESP32-S3 board and a probe in a hydroponic reservoir">
+</p>
 
-`VERSION` is the source of truth for the firmware and Web Doctor asset
-version. The software and IoT repositories are maintained independently.
+<h1 align="center">HyGrow IoT</h1>
+<p align="center"><strong>ESP32-S3 sensor firmware with onboard diagnostics and offline telemetry.</strong></p>
 
-Run all hardware-independent firmware checks with `python tools/test-all.py`
-after a PlatformIO build has installed the pinned libraries. This compiles real
-production code against host fixtures; physical hardware behavior still needs
-device testing.
+<p align="center">
+  <a href="VERSION"><img src="https://img.shields.io/badge/firmware-3.2.5-0E4F3B" alt="Firmware version 3.2.5"></a>
+  <a href="https://github.com/Vaibhavsh0120/HyGrow_IoT/actions/workflows/verify.yml"><img src="https://github.com/Vaibhavsh0120/HyGrow_IoT/actions/workflows/verify.yml/badge.svg?branch=main" alt="Firmware verification"></a>
+  <a href="#what-you-need"><img src="https://img.shields.io/badge/board-ESP32--S3%20N16R8-292929" alt="ESP32-S3 N16R8 board"></a>
+</p>
 
-HyGrow IoT is ESP32-S3 firmware for six hydroponic sensors. The board hosts
-its own web dashboard, so you can view readings and change settings on a
-local connection. First pairing and uploads to the HyGrow backend require
-internet access.
+<p align="center">
+  <a href="#first-setup">Wire and flash</a> ·
+  <a href="docs/ESP32-S3%20Sensor%20Wiring%20Diagram.png">Wiring diagram</a> ·
+  <a href="#using-the-dashboard">Web Doctor</a> ·
+  <a href="docs/APP_LOCAL_TELEMETRY_HANDOFF.md">Telemetry integration</a>
+</p>
 
-An unenrolled board supports UDP discovery on port **39400** and read-only
-sensor JSON at **`http://<device-ip>/status`**. A paired board uses Bonjour and
-an encrypted status exchange with the mobile app. Both local transports work
-on Wi-Fi even when the router has no internet. See the
-[app developer integration handoff](docs/APP_LOCAL_TELEMETRY_HANDOFF.md) for
-the discovery messages, JSON fields and mobile permissions.
+This repository contains the [HyGrow](https://github.com/Vaibhavsh0120/HyGrow) firmware and Web Doctor, the dashboard served by the board on your local network.
 
-Sensor reading and networking run on separate FreeRTOS cores. Settings,
-calibration, and pin assignments are saved on the board across normal reboots.
+| Feature | What it does |
+| --- | --- |
+| **Sensor monitoring** | Reads air temperature, humidity, light, water temperature, reservoir level, TDS, and pH. It calculates VPD from air temperature and humidity. |
+| **Web Doctor** | Shows live readings and device logs, guides calibration, and lets you change enabled sensors, pins, and sampling intervals. Demo Mode supplies labelled simulated readings. |
+| **Bluetooth setup** | Pairs an enrolled board and restores Wi-Fi from the Android or iOS app. |
+| **Local readings** | Serves Web Doctor and LAN telemetry over Wi-Fi, including when the router has no internet. |
+| **Cloud upload** | Sends signed readings from a paired board and buffers measured samples in LittleFS during outages. |
 
 ## System architecture
 
 ```mermaid
 flowchart LR
-    Sensors["DHT22, DS18B20, BH1750, TDS, pH and water-level sensors"]
-
-    subgraph Controller["ESP32-S3 controller"]
-        Hardware["Factory eFuse MAC"]
-        Sampling["Sensor task with calibration and validity checks"]
-        Snapshot["Latest completed telemetry sample"]
-        Network["Local HTTP and Web Doctor WebSocket"]
-        Pairing["Bluetooth pairing and cloud worker"]
-        NVS[("NVS settings, calibration and saved pairing")]
-        WebDoctor["Web Doctor assets bundled in firmware"]
-        Files[("LittleFS telemetry queue")]
-        Hardware -->|"Stable device ID"| Snapshot
-        Sampling --> Snapshot
-        Snapshot --> Network
-        Snapshot --> Pairing
-        NVS -->|"Pins and calibration"| Sampling
-        Network <-->|"Web Doctor settings"| NVS
-        Pairing <-->|"Saved owner and Wi-Fi"| NVS
-        WebDoctor -->|Serve dashboard| Network
-        Pairing <-->|"Buffer and replay measured samples"| Files
-    end
-
-    Sensors --> Sampling
-    Network <-->|Authenticated dashboard WebSocket| Browser["Browser: local dashboard"]
-    Network -->|Read-only GET /status| Client["LAN client for unenrolled boards"]
-    Discovery["Discovery client"] <-->|UDP port 39400 for unenrolled boards| Network
-    Network <-->|Encrypted LAN status| App["HyGrow mobile app"]
-    App <-->|"Setup and Wi-Fi recovery over Bluetooth"| Pairing
-    Pairing -->|"Signed HTTPS telemetry"| API["HyGrow backend"]
-    API -->|Latest readings and crop history| Cloud["PostgreSQL on Oracle"]
+    Sensors["Six grow-system sensors"] --> Board["ESP32-S3"]
+    Board <-->|"Readings and settings over Wi-Fi"| Doctor["Web Doctor in browser"]
+    Board <-->|"Bluetooth setup and encrypted LAN status"| App["HyGrow mobile app"]
+    Board <-->|"UDP discovery and read-only HTTP when unenrolled"| Local["LAN client"]
+    Board -->|"Paired readings"| Worker["Cloud worker"]
+    Worker <-->|"Buffer and replay"| Queue[("LittleFS telemetry queue")]
+    Worker -->|"Signed HTTPS telemetry"| API["HyGrow API"]
 ```
 
-The sensor task produces readings independently of network work. Local HTTP,
-WebSocket telemetry, and cloud uploads share the same measurement snapshot.
-NVS stores board settings and pairing. LittleFS stores buffered readings. The
-firmware serves Web Doctor from its bundled assets. The local dashboard and LAN
-telemetry work without internet.
-Cloud uploads require an enrolled, paired board.
+The sensor and network tasks run on separate FreeRTOS cores. Local HTTP,
+Web Doctor WebSocket updates, and cloud uploads share one completed sensor
+sample. The board stores settings, calibration, and pairing in NVS, and
+serves Web Doctor from assets bundled with the firmware.
+
+| Board state | LAN access | Internet access |
+| --- | --- | --- |
+| **Unenrolled** | UDP discovery on port **39400** and read-only JSON at `http://<device-ip>/status` | Keeps readings local |
+| **Enrolled and paired** | Bonjour discovery and encrypted Direct readings in the mobile app | Uploads signed telemetry to the HyGrow API when online |
+
+The integration handoff documents discovery messages, fields, and mobile permissions. [Local discovery and sensor status](docs/APP_LOCAL_TELEMETRY_HANDOFF.md)
 
 ### Startup and ownership
 
-```mermaid
-flowchart TD
-    Boot["Boot and restore saved configuration"] --> UID["Use the eFuse-based device ID"]
-    UID --> Setup{"Backend provisioning configured?"}
-    Setup -->|No| Local["Use local Wi-Fi and offer read-only UDP and HTTP status"]
-    Setup -->|Yes| Owned{"Saved owner or in-progress claim?"}
-    Owned -->|Yes| Restore["Reconnect with saved Wi-Fi and resume the previous state"]
-    Owned -->|No| BLE["Open the Bluetooth setup window"]
-    BLE --> Claim["Receive encrypted setup and join Wi-Fi"]
-    Claim --> Confirm["Confirm the claim with the HyGrow API"]
-    Restore --> Ready["Once paired and connected, advertise private LAN status"]
-    Confirm --> Ready
-    Ready --> Upload["Send signed readings and replay eligible buffered samples"]
-```
+On startup the board restores its saved configuration and derives its device
+ID from the factory eFuse MAC. An unenrolled board with saved Wi-Fi settings
+offers read-only LAN status. An enrolled board resumes a saved owner or
+pending claim, or opens Bluetooth setup for a new claim. First pairing
+requires internet so the HyGrow API can confirm ownership.
 
-A firmware-only USB upload preserves the device ID and saved pairing. An
-ownership reset clears pairing and Wi-Fi while retaining the hardware ID.
-
-Demo Mode supplies labelled simulated readings for setup. Sensor health and sample
-freshness remain separate from network reachability. The firmware provides UDP
-discovery for unenrolled boards and private LAN telemetry for paired boards.
-Physical pump control and irrigation automation are not implemented.
+A firmware-only USB upload preserves the device ID and saved pairing.
+[Recovery and troubleshooting](#recovery-and-troubleshooting)
 
 ## What you need
 
@@ -99,16 +72,17 @@ Physical pump control and irrigation automation are not implemented.
 - [PlatformIO](https://platformio.org/) (recommended), or an Arduino IDE
   with the ESP32-S3 board package and the libraries listed in
   [`platformio.ini`](platformio.ini).
-- Python 3 to refresh the compressed dashboard files before a filesystem
-  upload.
+- Python 3 for the Web Doctor asset tools and firmware checks.
 
 ## Default wiring
+
+Match these defaults on the board and use the [ESP32-S3 sensor wiring diagram](docs/ESP32-S3%20Sensor%20Wiring%20Diagram.png) when connecting each probe.
 
 | Sensor and example purchase link | Protocol | Default ESP32-S3 pins | Jumper cable colors | Note |
 | --- | --- | --- | --- | --- |
 | [Water level sensor](https://amzn.in/d/0cKf4nuQ) | Analog | GPIO1 S / analog output, GPIO5 power control | White signal, orange power control | Power is switched on briefly to reduce corrosion. Firmware checks for an open input after each reading. Calibrate the installed probe before using the percentage. |
 | [BH1750 light sensor](https://amzn.in/d/09NZHxCq) | I2C | GPIO8 SDA, GPIO9 SCL | Purple SDA, grey SCL | Ambient light sensor. |
-| [DFRobot Gravity analog TDS](https://robocraze.com/products/dfrobot-gravity-analog-tds-water-quality-sensor-meter-for-arduino) | Analog | GPIO2 A / analog output | Yellow | Readings are median-filtered. Firmware 3.1.5 publishes null when the ADC input behaves like an open lead and resumes after reconnection. |
+| [DFRobot Gravity analog TDS](https://robocraze.com/products/dfrobot-gravity-analog-tds-water-quality-sensor-meter-for-arduino) | Analog | GPIO2 A / analog output | Yellow | Readings are median-filtered. An open ADC input produces `null` until the probe reconnects. |
 | [Hexonix DHT22 AM2302](https://amzn.in/d/07a1dbpF) | Digital | GPIO6 DATA | Green | Air temperature and humidity. |
 | [DFRobot Gravity Lab pH V2](https://robu.in/product/dfrobot-gravity-lab-grade-analog-ph-sensor-meter-kit-v2/) | Analog | GPIO7 signal | — | Starts disabled until enabled and calibrated; supports 3.3 V. |
 | [amiciSense DS18B20 kit](https://amzn.in/d/0exQsfGD) | OneWire | GPIO4 DATA / DQ | Blue | Waterproof water-temperature probe. |
@@ -154,12 +128,15 @@ for the board details.
 
 ## First setup
 
+Follow these steps for an enrolled board. Wire the probes using the [default GPIO assignments](#default-wiring), or use Demo Mode to try Web Doctor with the board alone.
+
 1. Copy [`example.secrets.h`](example.secrets.h) to `secrets.h` in the project
    root. Set the board's unique bootstrap key and the HTTPS API origin. The
    board uses its stable `esp32-<eFuse MAC>` hardware ID as its Device ID.
    Use this ID for both identifiers when enrolling the board in the backend. Keep
    real `secrets.h` files and enrolled firmware binaries private. An empty
    admin password uses the default pairing password on an enrolled board.
+   [Backend enrollment guide](https://github.com/Keys-3/HyGrow_Software/blob/main/Backend/README.md#device-pairing-and-crop-history)
 2. Build the firmware with PlatformIO:
 
    ```powershell
@@ -178,14 +155,14 @@ for the board details.
    pio run -e esp32-s3-n16r8 -t upload
    ```
 
-5. Sign in to the HyGrow mobile app, open **Settings → Manage devices**, and select
-   the board from **Add device**. The board blinks when selected. Enter its Web
-   Doctor password, then choose a 2.4 GHz Wi-Fi network and enter its password.
-   Fresh and ownership-reset boards wait for these details over Bluetooth.
-   First setup requires internet to confirm the owner and issue the board's
-   access token.
-   The embedded dashboard is available on the joined network at
-   `http://HyGrow-XXXX.local/` or the address printed on the serial console.
+5. In the HyGrow mobile app, sign in and open **Settings → Manage devices → Add device**.
+   Select the board and look for it to blink. Enter its Web Doctor password, then
+   choose a 2.4 GHz Wi-Fi network and enter the Wi-Fi password. Fresh and
+   ownership-reset boards wait for these details over Bluetooth. First setup
+   requires internet to confirm the owner and issue the board's access token.
+   [Android and iOS releases](https://github.com/Keys-3/HyGrow_Software/releases/latest)
+6. From a browser on the joined network, open `http://HyGrow-XXXX.local/` or
+   the address printed on the serial console.
 
 PlatformIO bundles the matching Web Doctor into every firmware build. For a
 routine upgrade, run the firmware upload command in step 4. This preserves
@@ -210,7 +187,7 @@ calibrated range.
 The USB serial commands `wl empty`, `wl full` and `wl status` remain
 available at 115200 baud for calibration and diagnostics.
 
-If the two readings differ by less than 100 mV, check the probe position,
+If the full reading is less than 100 mV above the empty reading, check the probe position,
 switched 3.3 V supply, common ground and signal wire, then repeat the captures.
 The calibration survives reboot. Calibrate again if the probe or its mount changes.
 
@@ -438,6 +415,22 @@ Disabled sensors do not count as failures.
 
 ## For future developers
 
+### Firmware version and checks
+
+[`VERSION`](VERSION) is the source of truth for the firmware and Web Doctor
+assets. See the [IoT contributor guide](AGENTS.md) for the synchronized
+version metadata and checks to run before pushing a firmware change.
+
+After a PlatformIO build installs the pinned libraries, run the
+hardware-independent checks from the project root.
+
+```powershell
+python tools/test-all.py
+```
+
+The suite exercises production code against host fixtures. Use a connected
+board to verify sensor readings, local pairing, and physical recovery.
+
 ### Regenerate web assets every time the dashboard changes
 
 The firmware build generates both the source and gzip representations for
@@ -485,7 +478,7 @@ ESP32-S3, with flash hashes verified. NVS settings were preserved and Firebase
 settings updated through the authenticated device interface. Encrypted
 `secrets.h.age` backs up ignored `secrets.h` using the owner's existing age key.
 
-Fresh local and canonical Firestore readings were verified before removing the
-obsolete telemetry document and rule. See
-`docs/HARDWARE_VERIFICATION_2026_10_31.json` for artifact hashes and the browser
-LAN-only test boundary.
+Fresh local and then-current Firestore readings were verified before removing
+an obsolete telemetry document and rule. The verification record includes
+artifact hashes and the scope of the LAN browser checks.
+[October 2026 hardware verification](docs/HARDWARE_VERIFICATION_2026_10_31.json)
