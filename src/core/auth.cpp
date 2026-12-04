@@ -12,6 +12,7 @@
 #include "task_network.h"
 #include "task_network_internal.h"
 #include "state.h"
+#include "telemetry.h"
 #include <set>
 #include <mutex>
 
@@ -90,29 +91,30 @@ void wsForgetClient(uint32_t clientId)
     s_authedClients.erase(clientId);
 }
 
-// Sends the very first frame a client sees on connect: whether the device
-// still needs its first password set ("setup_required": true) or already has
-// one and is waiting for a login ("setup_required": false). The frontend
-// (data/js/app.js) branches its overlay purely off this flag.
-void sendAuthStatus(AsyncWebSocketClient *client)
+// Sends the very first frame on connect or when access changes. Calibration
+// checks this frame against paired telemetry before authenticating.
+static String authStatusPayload()
 {
+    const auto sample = telemetryRead();
     JsonDocument doc;
     doc["type"] = "auth_status";
     doc["setup_required"] = !auth_is_configured();
     doc["boot_id"] = currentBootId();
+    doc["telemetry_boot_id"] = sample.bootId;
     String payload;
     serializeJson(doc, payload);
-    client->text(payload);
+    return payload;
+}
+
+// The first frame tells Web Doctor whether to show password setup or login.
+void sendAuthStatus(AsyncWebSocketClient *client)
+{
+    client->text(authStatusPayload());
 }
 
 void broadcastAuthStatus(uint32_t skipClientId)
 {
-    JsonDocument doc;
-    doc["type"] = "auth_status";
-    doc["setup_required"] = !auth_is_configured();
-    doc["boot_id"] = currentBootId();
-    String payload;
-    serializeJson(doc, payload);
+    const String payload = authStatusPayload();
     for (AsyncWebSocketClient &connected : ws.getClients())
     {
         if (connected.status() == WS_CONNECTED && connected.id() != skipClientId)
