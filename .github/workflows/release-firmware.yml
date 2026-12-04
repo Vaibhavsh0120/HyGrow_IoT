@@ -41,11 +41,12 @@ jobs:
         run: |
           cp example.secrets.h secrets.h
           pio run -e esp32-s3-n16r8
-          pio run -e esp32-s3-n16r8 -t buildfs
           cp .pio/build/esp32-s3-n16r8/firmware.bin hygrow-esp32-s3-n16r8.bin
           size=$(stat -c %s hygrow-esp32-s3-n16r8.bin)
           (( size >= 65536 && size <= 0x300000 ))
           sha256sum hygrow-esp32-s3-n16r8.bin
+      - name: Verify the LittleFS image
+        run: pio run -e esp32-s3-n16r8 -t buildfs
       - name: Run firmware regression suite
         run: python tools/test-all.py
       - uses: actions/upload-artifact@v4
