@@ -1321,6 +1321,15 @@ function openWaterCalibration() {
     document.getElementById('water-calibration-title')?.focus({ preventScroll: true });
 }
 
+function openCalibrationLink() {
+    if (location.hash === '#water-level-calibration') return openWaterCalibration();
+    const target = { '#tds-calibration': 'tds-calibration-title', '#ph-calibration': 'ph-calibration-title',
+        '#calibration': 'calibration-title' }[location.hash];
+    if (!target) return;
+    switchTab(7);
+    document.getElementById(target)?.focus();
+}
+
 function renderCurrentReadings() {
     const msg = lastTelemetry || {};
     const fields = [
@@ -2031,7 +2040,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initNavigation();
     initBottomNav();
     initSensorCardLinks();
-    if (location.hash === '#water-level-calibration') openWaterCalibration();
+    openCalibrationLink();
+    window.addEventListener('hashchange', openCalibrationLink);
     document.getElementById('btn-open-water-calibration').addEventListener('click', openWaterCalibration);
     const waterResult = document.getElementById('water-calibration-result');
     document.getElementById('btn-restart-water-calibration').addEventListener('click', () => {

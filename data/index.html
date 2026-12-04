@@ -76,7 +76,7 @@
     <!-- Fonts/Icons are self-hosted from data/fonts/ via @font-face in
          style.css. No network requests — this device may only ever be
          reachable on a local network with no internet uplink at all. -->
-    <link rel="stylesheet" href="css/style.css?v=3.2.5">
+    <link rel="stylesheet" href="css/style.css?v=3.2.6">
 </head>
 <body class="bg-[#000000] text-on-background font-body-md h-screen w-screen overflow-hidden flex relative tracking-wide">
 
@@ -550,7 +550,7 @@
         <!-- PAGE 7: Live Calibration -->
         <section class="page-section flex-col gap-8 hidden" id="page-7">
             <header class="flex justify-between items-end pb-4 border-b border-[rgba(255,255,255,0.08)]">
-                <h2 class="font-headline-lg text-headline-lg text-white">Live Calibration</h2>
+                <h2 id="calibration-title" tabindex="-1" class="font-headline-lg text-headline-lg text-white">Live Calibration</h2>
             </header>
             <div id="water-level-calibration" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-4">
                 <h3 id="water-calibration-title" tabindex="-1" class="font-headline-md text-headline-md text-white flex items-center gap-2"><span class="material-symbols-outlined" aria-hidden="true" data-icon="waves"></span> Water level</h3>
@@ -567,7 +567,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <!-- TDS Calibration -->
                 <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                    <h3 class="font-headline-md text-headline-md text-white flex items-center gap-2"><span class="material-symbols-outlined" data-icon="water_drop"></span> TDS Sensor</h3>
+                    <h3 id="tds-calibration-title" tabindex="-1" class="font-headline-md text-headline-md text-white flex items-center gap-2"><span class="material-symbols-outlined" data-icon="water_drop"></span> TDS Sensor</h3>
                     <!-- Shown instead of the calibration controls when the TDS
                          sensor is disabled -- it never gets its currentSensors
                          value touched by the firmware while off, so cal-tds-raw
@@ -607,7 +607,7 @@
                      beforeunload handler (wired in app.js) warns if the user
                      tries to leave mid-calibration. -->
                 <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6" id="ph-wizard-card">
-                    <h3 class="font-headline-md text-headline-md text-white flex items-center gap-2"><span class="material-symbols-outlined" data-icon="science"></span> pH Sensor Calibration Wizard</h3>
+                    <h3 id="ph-calibration-title" tabindex="-1" class="font-headline-md text-headline-md text-white flex items-center gap-2"><span class="material-symbols-outlined" data-icon="science"></span> pH Sensor Calibration Wizard</h3>
 
                     <!-- Shown instead of the wizard when the pH sensor is
                          disabled (it ships OFF by default). Without this,
@@ -1053,10 +1053,10 @@
     </main>
 
     <!-- Load Local Modular Scripts -->
-    <script src="js/charts.js?v=3.2.5"></script>
-    <script src="js/terminal.js?v=3.2.5"></script>
-    <script src="js/telemetry-view.js?v=3.2.5"></script>
-    <script src="js/app.js?v=3.2.5"></script>
+    <script src="js/charts.js?v=3.2.6"></script>
+    <script src="js/terminal.js?v=3.2.6"></script>
+    <script src="js/telemetry-view.js?v=3.2.6"></script>
+    <script src="js/app.js?v=3.2.6"></script>
 
 </body>
 </html>

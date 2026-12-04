@@ -144,6 +144,7 @@ void handleAuthCommand(AsyncWebSocketClient *client, JsonDocument &doc)
 {
     String password = doc["password"] | "";
     String token = doc["token"] | "";
+    const bool sessionOnly = doc["session_only"] == true;
 
     bool ok = false;
     String issuedToken;
@@ -189,7 +190,7 @@ void handleAuthCommand(AsyncWebSocketClient *client, JsonDocument &doc)
     }
     else if (!auth_is_configured())
     {
-        if (password.length() > 0)
+        if (!sessionOnly && password.length() > 0)
         {
             auth_set_password(password);
             issuedToken = auth_issue_token();
@@ -198,7 +199,7 @@ void handleAuthCommand(AsyncWebSocketClient *client, JsonDocument &doc)
     }
     else if (auth_check_password(password))
     {
-        issuedToken = auth_issue_token();
+        if (!sessionOnly) issuedToken = auth_issue_token();
         ok = true;
     }
 

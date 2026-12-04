@@ -648,8 +648,32 @@ bool sampleHasMeasuredSensor(const TelemetrySnapshot &snapshot)
     return false;
 }
 
+String allowedWebOrigin(AsyncWebServerRequest *request)
+{
+    const auto *header = request->getHeader("Origin");
+    if (!header) return {};
+    const String backend = HYGROW_SETUP_API_URL;
+    const int path = backend.indexOf('/', 8); // after https://
+    const String origin = path < 0 ? backend : backend.substring(0, path);
+    return header->value() == origin ? origin : String();
+}
+
+void sendOwnedStatus(AsyncWebServerRequest *request, int code, const String &origin, const String &body = "")
+{
+    auto *response = request->beginResponse(code, "application/json", body);
+    response->addHeader("Cache-Control", "no-store");
+    response->addHeader("Vary", "Origin");
+    if (origin.length()) response->addHeader("Access-Control-Allow-Origin", origin);
+    request->send(response);
+}
+
 void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
 {
+    const String origin = allowedWebOrigin(request);
+    if (request->hasHeader("Origin") && !origin.length()) {
+        sendOwnedStatus(request, 403, origin);
+        return;
+    }
     Credentials owner;
     {
         Lock lock;
@@ -664,7 +688,7 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
         !pairingCrypto::verify(owner.lanKey, "lan-v1\n" + String(s_deviceId) + "\n" +
             String(owner.ownershipEpoch) + "\n" + nonce, value["proof"] | ""))
     {
-        request->send(403);
+        sendOwnedStatus(request, 403, origin);
         return;
     }
     JsonDocument packet, encrypted;
@@ -675,12 +699,10 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
     if (packet.overflowed() ||
         !pairingCrypto::encrypt(owner.lanKey, jsonString(packet), encrypted.to<JsonObject>()))
     {
-        request->send(503);
+        sendOwnedStatus(request, 503, origin);
         return;
     }
-    auto *response = request->beginResponse(200, "application/json", jsonString(encrypted));
-    response->addHeader("Cache-Control", "no-store");
-    request->send(response);
+    sendOwnedStatus(request, 200, origin, jsonString(encrypted));
 }
 }
 
@@ -753,6 +775,19 @@ void pairingInit(AsyncWebServer &server)
     else
         openWindow();
 
+    server.on(statusPath, HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
+        const String origin = allowedWebOrigin(request);
+        if (!origin.length()) {
+            sendOwnedStatus(request, 403, origin);
+            return;
+        }
+        auto *response = request->beginResponse(204);
+        response->addHeader("Vary", "Origin");
+        response->addHeader("Access-Control-Allow-Origin", origin);
+        response->addHeader("Access-Control-Allow-Methods", "POST");
+        response->addHeader("Access-Control-Allow-Headers", "Content-Type");
+        request->send(response);
+    });
     auto *handler = new AsyncCallbackJsonWebHandler(statusPath, ownedStatus);
     handler->setMethod(HTTP_POST);
     handler->setMaxContentLength(512);
