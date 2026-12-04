@@ -76,7 +76,7 @@
     <!-- Fonts/Icons are self-hosted from data/fonts/ via @font-face in
          style.css. No network requests — this device may only ever be
          reachable on a local network with no internet uplink at all. -->
-    <link rel="stylesheet" href="css/style.css?v=3.2.10">
+    <link rel="stylesheet" href="css/style.css?v=3.2.11">
 </head>
 <body class="bg-[#000000] text-on-background font-body-md h-screen w-screen overflow-hidden flex relative tracking-wide">
 
@@ -130,7 +130,7 @@
             <div class="flex flex-col gap-1 items-center text-center">
                 <span class="material-symbols-outlined text-primary text-[40px]" data-icon="health_and_safety"></span>
                 <h2 class="font-headline-md text-headline-md text-white">Welcome to Web Doctor</h2>
-                <p class="font-body-md text-body-md text-on-surface-variant">This device is unconfigured. Set an admin password to secure it.</p>
+                <p class="font-body-md text-body-md text-on-surface-variant">This device is unconfigured. Set a device access password to secure it.</p>
             </div>
             <div class="flex flex-col gap-2">
                 <label class="font-label-md text-on-surface-variant" for="auth-setup-pass">New Password</label>
@@ -159,10 +159,10 @@
             <div class="flex flex-col gap-1 items-center text-center">
                 <span class="material-symbols-outlined text-primary text-[40px]" data-icon="lock"></span>
                 <h2 class="font-headline-md text-headline-md text-white">Admin Login</h2>
-                <p class="font-body-md text-body-md text-on-surface-variant">Enter the admin password to access this device.</p>
+                <p class="font-body-md text-body-md text-on-surface-variant">Enter the device access password.</p>
             </div>
             <div class="flex flex-col gap-2">
-                <label class="font-label-md text-on-surface-variant" for="auth-login-pass">Password</label>
+                <label class="font-label-md text-on-surface-variant" for="auth-login-pass">Device access password</label>
                 <div class="hg-secret-field">
                     <input id="auth-login-pass" maxlength="64" autocomplete="current-password" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="••••••••" type="password"/>
                     <button type="button" class="hg-secret-toggle" data-reveal-target="auth-login-pass" aria-label="Show Password">
@@ -731,7 +731,7 @@
                     </div>
                     <div id="settings-password-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
                         <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Change Password</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Update the admin password used to access this device's dashboard.</p>
+                        <p class="text-on-surface-variant text-body-md mb-2">Change the password used for pairing and Web Doctor.</p>
                         <div class="flex flex-col gap-2">
                             <label class="font-label-md text-on-surface-variant" for="cfg-pass-current">Current Password</label>
                             <div class="hg-secret-field">
@@ -1053,10 +1053,10 @@
     </main>
 
     <!-- Load Local Modular Scripts -->
-    <script src="js/charts.js?v=3.2.10"></script>
-    <script src="js/terminal.js?v=3.2.10"></script>
-    <script src="js/telemetry-view.js?v=3.2.10"></script>
-    <script src="js/app.js?v=3.2.10"></script>
+    <script src="js/charts.js?v=3.2.11"></script>
+    <script src="js/terminal.js?v=3.2.11"></script>
+    <script src="js/telemetry-view.js?v=3.2.11"></script>
+    <script src="js/app.js?v=3.2.11"></script>
 
 </body>
 </html>

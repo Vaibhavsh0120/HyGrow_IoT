@@ -3,6 +3,7 @@
 #include "firmware_update.h"
 #include "pairing_crypto.h"
 #include "pairing_outbox.h"
+#include "pairing_wifi.h"
 #include "state.h"
 #include "task_network_internal.h"
 #include "telemetry.h"
@@ -231,6 +232,7 @@ void refreshChallenge()
     uint8_t bytes[16];
     esp_fill_random(bytes, sizeof(bytes));
     uint32_t counter, ownershipEpoch;
+    bool hasSavedWifi;
     String challenge = pairingCrypto::encode(bytes, sizeof(bytes));
     {
         Lock lock;
@@ -239,12 +241,14 @@ void refreshChallenge()
         s_challenge = challenge;
         counter = s_current.resetCounter;
         ownershipEpoch = s_current.ownershipEpoch;
+        hasSavedWifi = ownershipEpoch && s_current.ssid[0];
     }
     const String input = "pair-v1\n" + String(s_deviceId) + "\n" + String(counter) + "\n" + challenge;
     JsonDocument doc;
     doc["deviceId"] = s_deviceId;
     doc["resetCounter"] = counter;
     doc["ownershipEpoch"] = ownershipEpoch;
+    doc["hasSavedWifi"] = hasSavedWifi;
     doc["challenge"] = challenge;
     doc["proof"] = pairingCrypto::sign(s_bootstrap, input);
     String json;
@@ -489,8 +493,19 @@ void processFrame(const String &frame)
         return;
     }
     }
-    if (
-        !copyValue(wifi["ssid"], candidate.ssid, sizeof(candidate.ssid)) ||
+    const auto wifiChoice = pairingWifiChoice(wifi.as<JsonObjectConst>(), prior.ownershipEpoch && prior.ssid[0]);
+    if (wifiChoice == PairingWifiChoice::Invalid || wifiChoice == PairingWifiChoice::NoSavedNetwork)
+    {
+        status("error", wifiChoice == PairingWifiChoice::Invalid ? "invalid_wifi" : "saved_wifi_unavailable");
+        return;
+    }
+    const bool useSavedWifi = wifiChoice == PairingWifiChoice::SavedNetwork;
+    if (useSavedWifi)
+    {
+        memcpy(candidate.ssid, prior.ssid, sizeof(candidate.ssid));
+        memcpy(candidate.password, prior.password, sizeof(candidate.password));
+    }
+    else if (!copyValue(wifi["ssid"], candidate.ssid, sizeof(candidate.ssid)) ||
         !copyValue(wifi["password"], candidate.password, sizeof(candidate.password), true) ||
         (candidate.password[0] && strlen(candidate.password) < 8))
     {
@@ -514,7 +529,7 @@ void processFrame(const String &frame)
     status("joining");
     if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) esp_wifi_scan_stop();
     WiFi.scanDelete();
-    connect(candidate);
+    if (!useSavedWifi || WiFi.status() != WL_CONNECTED || WiFi.SSID() != prior.ssid) connect(candidate);
 }
 
 void failClaim(const char *reason)

@@ -2665,7 +2665,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // is an exact match, so there's no "wrong text" branch to handle here
         // the way the old prompt()-based flow needed — only true cancel.
         promptModal(
-            "This will permanently erase ALL settings on this device — Wi-Fi, cloud upload settings, calibration, pin assignments, and the admin password.\n\nThis cannot be undone.\n\nType RESET (all caps) to confirm:",
+            "This will permanently erase ALL settings on this device — Wi-Fi, cloud upload settings, calibration, pin assignments, and the device access password.\n\nThis cannot be undone.\n\nType RESET (all caps) to confirm:",
             "RESET",
             () => {
                 // Same reasoning as btn-reboot above: state_factory_reset() also
