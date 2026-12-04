@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - 'firmware-v*'
-      - 'firmware-test-v*'
 
 permissions:
   contents: read
@@ -27,7 +26,6 @@ jobs:
           [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
           case "$GITHUB_REF_NAME" in
             "firmware-v$version") git merge-base --is-ancestor HEAD origin/main ;;
-            "firmware-test-v$version") ;;
             *) echo 'Firmware tag does not match VERSION' >&2; exit 1 ;;
           esac
       - uses: actions/setup-python@v6
@@ -69,10 +67,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == firmware-test-v* ]]; then
-            channel=(--prerelease --latest=false)
-          else
-            channel=(--latest)
-          fi
           gh release create "$GITHUB_REF_NAME" hygrow-esp32-s3-n16r8.bin \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${channel[@]}"
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest

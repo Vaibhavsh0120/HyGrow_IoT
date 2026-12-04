@@ -13,7 +13,7 @@ stubs = r'''
 #include <cstring>
 #include <iostream>
 #include <vector>
-#define HYGROW_FIRMWARE_VERSION "3.2.7"
+#define HYGROW_FIRMWARE_VERSION "3.2.10"
 using std::min;
 constexpr uint32_t downloadTimeoutMs = 90, downloadIdleTimeoutMs = 8;
 constexpr uint32_t CONFIG_BOOTLOADER_OFFSET_IN_FLASH = 0, CONFIG_PARTITION_TABLE_OFFSET = 0x8000;
@@ -90,8 +90,27 @@ int mbedtls_md_finish(mbedtls_md_context_t *hash, uint8_t *digest) {
 
 cases = r'''
 int main() {
-    assert(isUpgrade("3.2.8") && isUpgrade("3.10.0") && isUpgrade("4.0.0"));
-    assert(!isUpgrade("3.2.7") && !isUpgrade("3.2.6") && !isUpgrade("3.2.8-beta") && !isUpgrade("30000.2.8"));
+    auto expectPrefix = [](const char *prefix, const char *expected) {
+        assert(prefix && strcmp(prefix, expected) == 0);
+    };
+    expectPrefix(firmwareJobPrefix(false, nullptr, 0, "3.2.11"), "hygrow-ota-v1\n");
+    expectPrefix(firmwareJobPrefix(false, nullptr, 0, "3.10.0"), "hygrow-ota-v1\n");
+    expectPrefix(firmwareJobPrefix(true, "restore", 7, "3.2.8"), "hygrow-ota-restore-v1\n");
+    expectPrefix(firmwareJobPrefix(true, "restore", 7, "3.2.9"), "hygrow-ota-restore-v1\n");
+
+    // Removing or adding a mode cannot move an offer into the other signed domain.
+    assert(!firmwareJobPrefix(false, nullptr, 0, "3.2.9"));
+    assert(!firmwareJobPrefix(true, "restore", 7, "3.2.11"));
+    assert(!firmwareJobPrefix(false, nullptr, 0, "3.2.10"));
+    assert(!firmwareJobPrefix(true, "restore", 7, "3.2.10"));
+    assert(!firmwareJobPrefix(true, "restore", 7, "3.2.7"));
+    assert(!firmwareJobPrefix(true, "restore", 7, "3.2.9-beta"));
+    assert(!firmwareJobPrefix(false, nullptr, 0, "30000.2.8"));
+    assert(!firmwareJobPrefix(true, "upgrade", 7, "3.2.11"));
+    assert(!firmwareJobPrefix(true, "", 0, "3.2.11"));
+    assert(!firmwareJobPrefix(true, nullptr, 0, "3.2.11"));
+    constexpr char suffixedMode[] = "restore\0extra";
+    assert(!firmwareJobPrefix(true, suffixedMode, sizeof(suffixedMode) - 1, "3.2.9"));
     esp_partition_t target;
     const std::vector<uint8_t> payload(260, 0xE9);
     std::array<uint8_t, 32> expected;
@@ -126,7 +145,7 @@ int main() {
     assert(!firmwareBootloaderMatches(expected.data(), bootloader.size() + 1));
     bootloader.back() ^= 1;
     assert(!firmwareBootloaderMatches(expected.data(), bootloader.size()));
-    std::cout << "OTA transfer aborts and the bootloader identity gate passed.\n";
+    std::cout << "OTA signing domains, compatible versions, transfer aborts, and bootloader identity passed.\n";
 }
 '''
 

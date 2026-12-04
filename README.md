@@ -204,12 +204,17 @@ If it fails that check or reboots before confirming, the bootloader falls back
 to the last working app slot. The update writes the app slot and OTA metadata.
 The existing pairing, calibration, and LittleFS telemetry stay in place.
 
-A `firmware-v<version>` tag on `main` publishes a stable release. A
-`firmware-test-v<version>` tag publishes an opt-in test release. Set the tag to
+From firmware 3.2.10, the first owner can restore a compatible published release
+through HyGrow. The selected release must be 3.2.8 or later and older than the
+installed firmware. The restored firmware must pass the same startup check. If
+it fails to start and check in, the bootloader returns to the version that was
+running before the restore.
+
+A `firmware-v<version>` tag on `main` publishes a stable release. Set the tag to
 the value in [`VERSION`](VERSION). The workflow builds
-`hygrow-esp32-s3-n16r8.bin` with the public example configuration. Run a physical
-test update and interrupt power during a download and a trial boot before
-promoting a version to stable.
+`hygrow-esp32-s3-n16r8.bin` with the public example configuration. Validate the
+release on a lab board before wider rollout, including recovery from a power
+loss during download or trial boot.
 
 ### Calibrate the water level
 

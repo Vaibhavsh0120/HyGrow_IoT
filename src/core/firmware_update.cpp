@@ -78,13 +78,25 @@ bool versionParts(const char *value, unsigned (&parts)[3])
     return true;
 }
 
-bool isUpgrade(const char *version)
+int compareVersions(const unsigned (&left)[3], const unsigned (&right)[3])
 {
-    unsigned next[3] {}, current[3] {};
-    if (!versionParts(version, next) || !versionParts(HYGROW_FIRMWARE_VERSION, current)) return false;
     for (size_t i = 0; i < 3; ++i)
-        if (next[i] != current[i]) return next[i] > current[i];
-    return false;
+        if (left[i] != right[i]) return left[i] < right[i] ? -1 : 1;
+    return 0;
+}
+
+const char *firmwareJobPrefix(bool modePresent, const char *mode, size_t modeLength, const char *version)
+{
+    unsigned target[3] {}, current[3] {};
+    if (!versionParts(version, target) || !versionParts(HYGROW_FIRMWARE_VERSION, current)) return nullptr;
+    const int order = compareVersions(target, current);
+    if (!modePresent) return order > 0 ? "hygrow-ota-v1\n" : nullptr;
+
+    constexpr char restore[] = "restore";
+    constexpr unsigned oldestRestore[3] = {3, 2, 8};
+    if (!mode || modeLength != sizeof(restore) - 1 || memcmp(mode, restore, modeLength) != 0 ||
+        order >= 0 || compareVersions(target, oldestRestore) < 0) return nullptr;
+    return "hygrow-ota-restore-v1\n";
 }
 
 bool runningSlotReady(const esp_partition_t *running, const esp_partition_t *target)
@@ -139,16 +151,21 @@ bool stageUpdate(const String &url, const String &token, JsonObjectConst job, co
                  uint32_t epoch, const uint8_t bootstrap[32], FirmwareDownloadAllowed stillOwned)
 {
     const char *id = job["id"] | "";
-    const char *version = job["version"] | "";
+    const auto versionText = job["version"].as<JsonString>();
+    const char *version = versionText.c_str();
+    if (!version || versionText.size() != strlen(version)) return false;
     const char *digest = job["sha256"] | "";
     const uint32_t size = job["size"] | 0U;
+    const JsonVariantConst mode = job["mode"];
+    const auto modeText = mode.as<JsonString>();
+    const char *prefix = firmwareJobPrefix(!mode.isUnbound(), modeText.c_str(), modeText.size(), version);
     uint8_t idBytes[16], expected[32];
     const auto *partition = esp_ota_get_next_update_partition(nullptr);
     const auto *running = esp_ota_get_running_partition();
     if (!runningSlotReady(running, partition) || size < 65536 || size > partition->size ||
         !pairingCrypto::decode(id, sizeof(idBytes), idBytes) || !pairingCrypto::decode(digest, sizeof(expected), expected) ||
-        !isUpgrade(version) || !stillOwned(epoch)) return false;
-    const String message = String("hygrow-ota-v1\n") + model + "\n" + deviceId + "\n" + epoch + "\n" + id +
+        !prefix || !stillOwned(epoch)) return false;
+    const String message = String(prefix) + model + "\n" + deviceId + "\n" + epoch + "\n" + id +
         "\n" + version + "\n" + size + "\n" + digest;
     if (!pairingCrypto::verify(bootstrap, message, job["proof"] | "")) return false;
 
@@ -269,6 +286,7 @@ void pollFirmwareUpdate(const String &apiBase, const char *deviceId, uint32_t ep
     JsonDocument request;
     request["model"] = model;
     request["version"] = HYGROW_FIRMWARE_VERSION;
+    request["restoreSupported"] = true;
     if (marker.id[0] && marker.epoch == epoch)
     {
         request["jobId"] = marker.id;
