@@ -22,8 +22,6 @@ fs.mkdirSync(output, { recursive: true });
                 const msg = JSON.parse(frame);
                 commands.push(msg);
                 if (msg.command === 'auth') ws.send(JSON.stringify({ type: 'auth_result', ok: true, token: 'browser-test-token' }));
-                if (msg.command === 'reveal_password')
-                    ws.send(JSON.stringify({type:'command_result', command:msg.command, ok:true, password:'test-' + msg.field}));
                 if (msg.command === 'capture_wl_empty' || msg.command === 'capture_wl_full')
                     ws.send(JSON.stringify({type:'command_result', command:msg.command, ok:true,
                         millivolts:msg.command === 'capture_wl_empty' ? 37 : 430}));
@@ -55,18 +53,23 @@ fs.mkdirSync(output, { recursive: true });
         assert.ok(await waterCard.isVisible());
         await page.evaluate(() => switchTab(8));
         await page.setViewportSize({width:390,height:844});
-        for (const [field, label, id] of [
-            ['wifi','Wi-Fi Password','cfg-wifi-pass'],
-            ['admin','Current Password','cfg-pass-current'],
+        for (const [label, id] of [
+            ['Wi-Fi Password','cfg-wifi-pass'],
+            ['Current Password','cfg-pass-current'],
         ]) {
-            await page.getByRole('button', {name:'Show ' + label, exact:true}).click();
             const input = page.locator('#' + id);
-            await page.waitForFunction(({id,field}) => document.getElementById(id).placeholder === 'test-' + field, {id,field});
+            const placeholder = await input.getAttribute('placeholder');
+            await page.getByRole('button', {name:'Show ' + label, exact:true}).click();
             assert.equal(await input.inputValue(), '');
+            assert.equal(await input.getAttribute('placeholder'), placeholder);
+            assert.equal(await input.getAttribute('type'), 'text');
+            await input.fill('typed-fixture');
             await page.getByRole('button', {name:'Hide ' + label, exact:true}).click();
             assert.equal(await input.getAttribute('type'), 'password');
-            assert.notEqual(await input.getAttribute('placeholder'), 'test-' + field);
+            assert.equal(await input.inputValue(), 'typed-fixture');
+            await input.fill('');
         }
+        assert.ok(!commands.some(msg => msg.command === 'reveal_password'));
         for (const id of ['cfg-pass-new','cfg-pass-confirm']) {
             assert.equal(await page.locator('#' + id).inputValue(), '');
             assert.equal(await page.locator('#' + id).getAttribute('placeholder'), 'Empty');

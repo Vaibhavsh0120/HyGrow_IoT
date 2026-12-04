@@ -1,15 +1,15 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.12**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.13**, telemetry schema: **1**, discovery protocol: **1**.
 
 Firmware 3.2.6 and later let the configured HTTPS HyGrow origin read the paired
 LAN status route after the browser grants local network access. The LAN request
 proof and encrypted telemetry response are required for both browser and native
 clients. The onboard Calibration page accepts links for water level, TDS, and pH.
 Firmware 3.2.12 and later also send `telemetry_boot_id` in Web Doctor's
-`auth_status` frame. The app compares it with the paired LAN status `bootId`
-before sending the device access password. The numeric `boot_id` is still
-used by Web Doctor to detect restarts.
+`auth_status` frame. It matches the paired LAN status `bootId`. Web Doctor
+uses the numeric `boot_id` to detect restarts. The hosted app opens Web Doctor
+on its own page for calibration.
 
 Firmware 3.2.7 also advertises `<deviceId>.local` on paired boards. The shorter
 `hygrow-<last-four>.local` name remains available. Use the full device ID for
@@ -66,7 +66,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.12",
+  "firmwareVersion": "3.2.13",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -107,7 +107,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.12",
+  "firmwareVersion": "3.2.13",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -249,14 +249,17 @@ new fields without weakening owner/device access restrictions.
   compatible with the app's actual framework/version. Verify support in the
   signed build; don't assume a preview client provides the needed module or
   entitlement.
-- **Browser builds:** hosted HyGrow uses Cloud. Browser JavaScript lacks raw
-  UDP broadcast. A known-address LAN request requires the browser to permit
-  local HTTP under its mixed-content and private-network policies.
+- **Browser builds:** supported browsers discover the selected paired board
+  using its `.local` hostnames. Direct requires Local Network Access permission.
+  Use Cloud when the browser cannot reach the board.
 
-The new endpoint is intentionally public, plain HTTP and read-only on the
-reachable local network. Do not port-forward it. Device IDs and UDP replies
-provide routing/selection, not trusted pairing. Authenticated dashboard
-settings and commands retain their existing WebSocket login boundary.
+The legacy `/status` endpoint is read-only and available over local HTTP on
+unenrolled boards. The paired `/api/owned-status` endpoint requires a signed
+request and encrypts the reply. Keep both endpoints on the local network.
+Device IDs and discovery responses identify a candidate; the paired reply
+authenticates it. Board settings and commands use Web Doctor’s own login.
+Firmware 3.2.13 limits browser WebSocket connections to the board’s own page
+and no longer returns saved passwords through Web Doctor.
 
 ## 5. Firmware efficiency changes and validation
 

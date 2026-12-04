@@ -35,3 +35,5 @@ with tempfile.TemporaryDirectory(prefix='hygrow-config-') as folder:
  subprocess.run([shutil.which('g++'),'-std=c++17','-DARDUINOJSON_ENABLE_ARDUINO_STRING=0','-DARDUINOJSON_ENABLE_ARDUINO_STREAM=0','-I',str(w),'-I',str(root/'.pio/libdeps/esp32-s3-n16r8/ArduinoJson/src'),str(w/'test.cpp'),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 assert 'auth_get_password_for_boot_display' not in (root/'HyGrow_IoT.ino').read_text(), 'Admin password in boot logs'
+assert 'reveal_password' not in (root/'src/core/command_handlers.cpp').read_text(), 'Saved password retrieval remains available'
+assert 'reveal_password' not in (root/'data/js/app.js').read_text(encoding='utf-8'), 'Web Doctor requests saved passwords'

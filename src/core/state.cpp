@@ -609,11 +609,6 @@ bool auth_is_configured()
   return strlen(s_adminPass) > 0;
 }
 
-String auth_read_password()
-{
-  return String(s_adminPass);
-}
-
 bool auth_check_password(const String &candidate)
 {
   if (!auth_is_configured())

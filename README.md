@@ -24,7 +24,7 @@ This repository contains the [HyGrow](https://github.com/Vaibhavsh0120/HyGrow) f
 | --- | --- |
 | **Sensor monitoring** | Reads air temperature, humidity, light, water temperature, reservoir level, TDS, and pH. It calculates VPD from air temperature and humidity. |
 | **Web Doctor** | Shows live readings and device logs, guides calibration, and lets you change enabled sensors, pins, and sampling intervals. Demo Mode supplies labelled simulated readings. |
-| **Bluetooth setup** | Pairs an enrolled board and restores Wi-Fi from the Android or iOS app. |
+| **Bluetooth setup** | Pairs an enrolled board and restores Wi-Fi from the mobile app or a supported desktop browser. |
 | **Local readings** | Serves Web Doctor and LAN telemetry over Wi-Fi, including when the router has no internet. |
 | **Cloud upload** | Sends signed readings from a paired board and buffers measured samples in LittleFS during outages. |
 
@@ -34,7 +34,7 @@ This repository contains the [HyGrow](https://github.com/Vaibhavsh0120/HyGrow) f
 flowchart LR
     Sensors["Six grow-system sensors"] --> Board["ESP32-S3"]
     Board <-->|"Readings and settings over Wi-Fi"| Doctor["Web Doctor in browser"]
-    Board <-->|"Bluetooth setup and encrypted LAN status"| App["HyGrow mobile app"]
+    Board <-->|"Bluetooth setup and encrypted LAN status"| App["HyGrow app and supported browsers"]
     Board <-->|"UDP discovery and read-only HTTP when unenrolled"| Local["LAN client"]
     Board -->|"Paired readings"| Worker["Cloud worker"]
     Worker <-->|"Buffer and replay"| Queue[("LittleFS telemetry queue")]
@@ -49,7 +49,7 @@ serves Web Doctor from assets bundled with the firmware.
 | Board state | LAN access | Internet access |
 | --- | --- | --- |
 | **Unenrolled** | UDP discovery on port **39400** and read-only JSON at `http://<device-ip>/status` | Keeps readings local |
-| **Enrolled and paired** | Bonjour discovery and encrypted Direct readings in the mobile app | Uploads signed telemetry to the HyGrow API when online |
+| **Enrolled and paired** | Bonjour or paired hostname discovery and encrypted Direct readings | Uploads signed telemetry to the HyGrow API when online |
 
 The integration handoff documents discovery messages, fields, and mobile permissions. [Local discovery and sensor status](docs/APP_LOCAL_TELEMETRY_HANDOFF.md)
 
@@ -155,10 +155,10 @@ Follow these steps for an enrolled board. Wire the probes using the [default GPI
    pio run -e esp32-s3-n16r8 -t upload
    ```
 
-5. In the HyGrow mobile app, sign in and open **Settings → Manage devices → Add device**.
-   Select the board and look for it to blink. Enter its Web Doctor password, then
-   choose a 2.4 GHz Wi-Fi network and enter the Wi-Fi password. Fresh and
-   ownership-reset boards wait for these details over Bluetooth. First setup
+5. In HyGrow, sign in and open **Settings → Manage devices → Add device** in the mobile app or a browser with Bluetooth support.
+   Select the board and look for it to blink. Choose a 2.4 GHz Wi-Fi network,
+   then enter the Wi-Fi and device access passwords. Fresh and ownership-reset
+   boards wait for these details over Bluetooth. First setup
    requires internet to confirm the owner and issue the board's access token.
    [Android and iOS releases](https://github.com/Keys-3/HyGrow_Software/releases/latest)
 6. From a browser on the joined network, open `http://HyGrow-XXXX.local/` or
@@ -225,8 +225,9 @@ the wetted part of their sensing strip, so position it across the water-depth
 range you want to monitor. The displayed value estimates depth over the
 calibrated range.
 
-1. In Web Doctor, open **Calibration → Water level**. The mobile app links
-   here from the water-level reading and the device actions in **Manage devices**.
+1. In Web Doctor, open **Calibration → Water level**. In **Manage devices**, choose
+   **Calibrate sensor → Water level**. The web app opens Web Doctor in a new tab.
+   The mobile app opens it in the app.
 2. With the tank empty and the sensing strip dry, select **Capture empty**.
 3. Fill the tank to its normal full mark, wait for the water to settle, and
    select **Capture full and save**.
@@ -355,8 +356,10 @@ connection.
 release it to turn pairing mode on or off. The onboard status light blinks
 green while pairing is open. The window closes automatically after 5 minutes.
 An enrolled board also opens a recovery window after losing Wi-Fi. Select it
-in the HyGrow app and enter the new Wi-Fi details and the current Web Doctor
-password. Change that password in **Settings → Manage devices** while near the board.
+in HyGrow and choose **Keep saved Wi-Fi** or **Connect to a new Wi-Fi network**.
+Enter the device access password. Change that password in the board’s
+**Connection settings** while near it, using Bluetooth. Keeping saved Wi-Fi
+requires firmware 3.2.11 or later.
 
 Hold BOOT for 30 seconds and release it to clear Wi-Fi, cloud credentials,
 and on-board ownership, restore the Web Doctor password to `hygrowadmin`,
@@ -366,7 +369,8 @@ online claim rotates the cloud ownership and credentials.
 
 On an unenrolled board, leave the Wi-Fi password field blank in Settings to
 retain the saved value. Changing the dashboard admin password
-requires the current password. Config frames and boot logs omit secrets.
+requires the current password. From firmware 3.2.13, Web Doctor only reveals
+passwords while you type them. It keeps saved passwords on the board.
 
 ## Paired cloud telemetry
 
@@ -403,8 +407,8 @@ backend URL and unique bootstrap key. Use the board's hardware ID for
 enrollment. See the [backend enrollment guide](https://github.com/Keys-3/HyGrow_Software/blob/main/Backend/README.md#device-pairing-and-crop-history).
 
 On first boot, an unowned board advertises as `HyGrow-XXXX` over Bluetooth.
-In the Android or iOS app, open **Settings → Manage devices** to pair, enter its
-Web Doctor password, and supply the 2.4 GHz Wi-Fi details. First pairing
+Open **Settings → Manage devices** to pair in the mobile app or a supported
+browser. Enter the device access password and 2.4 GHz Wi-Fi details. First pairing
 requires internet so the backend can confirm the owner and issue credentials
 for the board's permanent UID. Rename the board from the app without
 changing its Device ID or UID.
@@ -438,8 +442,8 @@ for cloud use.
 
 | Problem | What to do |
 | --- | --- |
-| Change Wi-Fi | Hold BOOT for 3 seconds and release. Select the board in the app and enter the current Web Doctor password. |
-| Forgot the admin password | Hold BOOT for 30 seconds and release. Pair the board again using `hygrowadmin`. |
+| Change Wi-Fi | Hold BOOT for 3 seconds and release. In HyGrow, select the board, choose a new network, and enter the device access password. |
+| Forgot the device access password | Hold BOOT for 30 seconds and release. Pair the board again with the setup password, then set a unique password in **Connection settings**. |
 | Need a full factory reset | Use **Factory Reset** in the Web Doctor and type `RESET`. This also erases saved pins and calibration. |
 | Sensor disabled after boot | Check wiring. Then use that sensor's **Reset** action in Settings or enable it and save. The firmware can disable a sensor after five failed startup attempts. |
 | Dashboard missing or old | Upload the current firmware and reload Web Doctor. The `X-HyGrow-Web-Doctor-Version` response header identifies its version. |

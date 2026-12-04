@@ -57,7 +57,13 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventTyp
 
 void handleWebSocketMessage(AsyncWebSocketClient *client, void *arg, uint8_t *data, size_t len)
 {
-    AwsFrameInfo *info = (AwsFrameInfo *)arg;
+    constexpr size_t maxCommandBytes = 2048;
+    const auto *info = static_cast<const AwsFrameInfo *>(arg);
+    if (info->len > maxCommandBytes || len > maxCommandBytes)
+    {
+        client->close(1009);
+        return;
+    }
     if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT)
     {
         // NOTE: deliberately no `data[len] = 0;` here. `data` points into
@@ -66,13 +72,9 @@ void handleWebSocketMessage(AsyncWebSocketClient *client, void *arg, uint8_t *da
         // write. deserializeJson() is given `len` explicitly and never reads
         // past it, so the manual terminator was unnecessary and unsafe.
         JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, data, len);
+        DeserializationError err = deserializeJson(doc, data, len, DeserializationOption::NestingLimit(5));
 
-        if (err)
-        {
-            webLog(0, LOG_ERR, "WS Parse Error: " + String(err.c_str()));
-            return;
-        }
+        if (err || !doc.is<JsonObject>()) return;
 
         String cmd = doc["command"].as<String>();
         bool authed = wsClientIsAuthed(client->id());
@@ -83,15 +85,7 @@ void handleWebSocketMessage(AsyncWebSocketClient *client, void *arg, uint8_t *da
             return;
         }
 
-        if (!authed)
-        {
-            // Any command other than "auth" from an unauthenticated client —
-            // save_pins, reboot, request_vitals, anything — is silently
-            // dropped. No error frame is sent back: an unauthenticated
-            // client shouldn't learn anything about command validity either.
-            webLog(0, LOG_WARN, "WS Client " + String(client->id()) + " sent '" + cmd + "' before authenticating. Dropped.");
-            return;
-        }
+        if (!authed) return;
 
         if (cmd == "change_password")
         {

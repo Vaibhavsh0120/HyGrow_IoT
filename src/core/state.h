@@ -205,7 +205,6 @@ void auth_init();                          // mount the auth NVS namespace, load
 bool auth_is_configured();                 // true once an admin password has been set
 bool auth_check_password(const String &candidate);
 bool auth_store_password(const String &newPass);
-String auth_read_password();               // for explicit admin-only Web Doctor reveal
 void auth_set_password(const String &newPass); // first-time setup OR admin-initiated change; also issues a fresh session token
 String auth_issue_token();                 // generates + persists a new random session token, returns it
 bool auth_check_token(const String &candidate);

@@ -333,7 +333,7 @@ function switchTab(index, element) {
     // highlighting, none of which needs to re-run for a no-op tap.
     if (isReTap) return;
 
-    if (currentTabId === 8) clearSavedPasswordReveals();
+    if (currentTabId === 8) hidePasswordFields();
     currentTabId = index;
     const navTabsContainer = document.getElementById('nav-tabs');
 
@@ -811,7 +811,7 @@ let lastAuthStatusSetupRequired = false;
 let silentTokenAuthPending = false;
 
 function handleAuthStatus(msg) {
-    clearSavedPasswordReveals();
+    hidePasswordFields();
     lastAuthStatusSetupRequired = !!msg.setup_required;
     if (typeof msg.boot_id === 'number') {
         if (pendingRestart && pendingRestart.bootId !== null && msg.boot_id !== pendingRestart.bootId) {
@@ -907,7 +907,7 @@ function handleChangePasswordResult(msg) {
     const btn = document.getElementById('btn-change-password');
     const errEl = document.getElementById('cfg-pass-error');
     if (msg.ok) {
-        clearSavedPasswordReveals();
+        hidePasswordFields();
         if (msg.token) setStoredAuthToken(msg.token); // old token was just invalidated server-side
         if (errEl) errEl.classList.add('hidden');
         if (btn) {
@@ -937,7 +937,7 @@ function handleChangePasswordResult(msg) {
 // the login screen. Clearing it here skips straight there.
 function handleLogoutResult(msg) {
     if (!msg.ok) return; // nothing to clean up client-side if the server didn't confirm
-    clearSavedPasswordReveals();
+    hidePasswordFields();
     setStoredAuthToken('');
     deviceAuthenticated = false;
     lastTelemetry = null;
@@ -1003,7 +1003,7 @@ function onOpen(event) {
 }
 
 function onClose(event) {
-    clearSavedPasswordReveals();
+    hidePasswordFields();
     if (linkStatusTimer) clearTimeout(linkStatusTimer);
     deviceAuthenticated = false;
     lastTelemetry = null;
@@ -1929,9 +1929,6 @@ function renderTerminal(forceBottom = false) {
 // ============================================================================
 // 4. EVENT LISTENERS & DOM BINDING
 // ============================================================================
-const revealedSavedPasswords = new Map();
-let passwordRevealGeneration = 0;
-
 function setPasswordReveal(input, button, visible) {
     input.type = visible ? 'text' : 'password';
     button.querySelector('.material-symbols-outlined')?.setAttribute('data-icon', visible ? 'visibility_off' : 'visibility');
@@ -1939,47 +1936,16 @@ function setPasswordReveal(input, button, visible) {
     button.setAttribute('aria-label', (visible ? 'Hide ' : 'Show ') + label);
 }
 
-function clearSavedPasswordReveals() {
-    passwordRevealGeneration++;
-    for (const [input, {placeholder, button}] of revealedSavedPasswords) {
-        input.placeholder = placeholder;
-        setPasswordReveal(input, button, false);
-    }
-    revealedSavedPasswords.clear();
+function hidePasswordFields() {
+    document.querySelectorAll('.hg-secret-toggle').forEach(button => {
+        const input = document.getElementById(button.dataset.revealTarget);
+        if (input?.type === 'text') setPasswordReveal(input, button, false);
+    });
 }
 
-async function togglePasswordReveal(button) {
+function togglePasswordReveal(button) {
     const input = document.getElementById(button.dataset.revealTarget);
-    if (!input) return;
-    if (input.type === 'text') {
-        const previous = revealedSavedPasswords.get(input);
-        if (previous) input.placeholder = previous.placeholder;
-        revealedSavedPasswords.delete(input);
-        setPasswordReveal(input, button, false);
-        return;
-    }
-    if (!button.dataset.savedPassword || input.value) {
-        setPasswordReveal(input, button, true);
-        return;
-    }
-
-    const generation = passwordRevealGeneration;
-    button.disabled = true;
-    button.removeAttribute('title');
-    try {
-        const reply = await sendCommand({ command:'reveal_password', field:button.dataset.savedPassword });
-        if (generation !== passwordRevealGeneration || !deviceAuthenticated) return;
-        if (!input.value) {
-            // Display a saved value without filling the input or marking it as a change.
-            revealedSavedPasswords.set(input, {placeholder:input.placeholder, button});
-            input.placeholder = reply.password || 'Empty';
-        }
-        setPasswordReveal(input, button, true);
-    } catch {
-        button.title = 'Could not show the saved password. Try again.';
-    } finally {
-        button.disabled = false;
-    }
+    if (input) setPasswordReveal(input, button, input.type === 'password');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -2080,7 +2046,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // swaps the Material icon between "visibility" and "visibility_off".
     // ------------------------------------------------------------------
     document.querySelectorAll('.hg-secret-toggle').forEach(btn => {
-        btn.addEventListener('click', () => void togglePasswordReveal(btn));
+        btn.addEventListener('click', () => togglePasswordReveal(btn));
     });
 
     // ------------------------------------------------------------------

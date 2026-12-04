@@ -169,27 +169,7 @@ static bool isRealisticPhCalibration(float offset, float slope)
 // websocket.cpp).
 void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDocument &doc)
 {
-    if (cmd == "reveal_password")
-    {
-        // Developer choice: keep saved-password reveal for authenticated
-        // Web Doctor admins. Send only the requested password to that client.
-        const String field = doc["field"] | "";
-        JsonDocument reply;
-        if (field == "wifi" && !pairingEnabled()) reply["password"] = currentConfig.wifi_pass;
-        else if (field == "admin") reply["password"] = auth_read_password();
-        else
-        {
-            sendCmdAck(client, cmd, false, "Unknown password field.");
-            return;
-        }
-        reply["type"] = "command_result";
-        reply["command"] = "reveal_password";
-        reply["ok"] = true;
-        String payload;
-        serializeJson(reply, payload);
-        client->text(payload);
-    }
-    else if (cmd == "save_wifi")
+    if (cmd == "save_wifi")
     {
         if (pairingEnabled())
         {
@@ -919,7 +899,7 @@ void handleDeviceCommand(AsyncWebSocketClient *client, const String &cmd, JsonDo
     }
     else
     {
-        webLog(0, LOG_WARN, "Unknown command: '" + cmd + "'");
+        webLog(0, LOG_WARN, "Unknown Web Doctor command.");
         sendCmdAck(client, cmd, false, "Unknown command.");
     }
 }

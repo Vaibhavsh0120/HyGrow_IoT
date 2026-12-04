@@ -20,6 +20,7 @@
 #include "device_pairing.h"
 #include "firmware_update.h"
 #include "web_doctor.h"
+#include "web_doctor_origin.h"
 #include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ArduinoJson.h>
@@ -49,7 +50,16 @@ void initNetworkTask()
     localNetworkInit(server);
     registerWebDoctor(server);
     ws.onEvent(onWsEvent);
-    server.addHandler(&ws);
+    server.addHandler(&ws).addMiddleware([](AsyncWebServerRequest *request, ArMiddlewareNext next) {
+        const auto *origin = request->getHeader("Origin");
+        const String localAddress = request->client()->localIP().toString();
+        if (!webDoctorAccess::allowWebSocket(request->host().c_str(), origin ? origin->value().c_str() : nullptr,
+                                            localAddress.c_str(), pairingDeviceId())) {
+            request->send(403, "text/plain", "Web Doctor requires a board-local connection.");
+            return;
+        }
+        next();
+    });
 
     server.begin();
     startCloudWorker();
