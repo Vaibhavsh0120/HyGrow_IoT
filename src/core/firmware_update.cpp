@@ -2,6 +2,7 @@
 #include "coolify_tls.h"
 #include "pairing_crypto.h"
 #include "telemetry.h"
+#include "../utils/led_status.h"
 #include "../../config.h"
 #include <HTTPClient.h>
 #include <Preferences.h>
@@ -124,7 +125,11 @@ bool writeImage(HTTPClient &http, const esp_partition_t *partition, size_t size,
         else if (!http.connected()) break;
         delay(1);
     }
-    ok = ok && !remaining && stillOwned(epoch) && mbedtls_md_finish(&hash, actual) == 0 && memcmp(actual, expected, 32) == 0;
+    ok = ok && !remaining && stillOwned(epoch);
+    if (ok) {
+        ledSetFirmwareStatus(FirmwareLedStatus::Verifying);
+        ok = mbedtls_md_finish(&hash, actual) == 0 && memcmp(actual, expected, 32) == 0;
+    }
     mbedtls_md_free(&hash);
     if (!ok) { esp_ota_abort(handle); return false; }
     return esp_ota_end(handle) == ESP_OK;
@@ -147,6 +152,7 @@ bool stageUpdate(const String &url, const String &token, JsonObjectConst job, co
         "\n" + version + "\n" + size + "\n" + digest;
     if (!pairingCrypto::verify(bootstrap, message, job["proof"] | "")) return false;
 
+    ledSetFirmwareStatus(FirmwareLedStatus::Downloading);
     WiFiClientSecure client;
 #ifdef HYGROW_SETUP_ROOT_CA
     client.setCACert(HYGROW_SETUP_ROOT_CA);
@@ -208,10 +214,22 @@ void firmwareTrialInit()
     {
         trialStarted = millis();
         pendingTrial = true;
+        ledSetFirmwareStatus(FirmwareLedStatus::Starting);
         esp_timer_create_args_t args {};
         args.callback = [](void *) { firmwareTrialWatchdog(true); };
         args.name = "hygrow-ota";
         if (esp_timer_create(&args, &trialTimer) == ESP_OK) esp_timer_start_once(trialTimer, trialTimeoutMs * 1000ULL);
+    }
+    else
+    {
+        const auto *otherSlot = esp_ota_get_next_update_partition(nullptr);
+        if (!otherSlot || esp_ota_get_state_partition(otherSlot, &state) != ESP_OK ||
+            (state != ESP_OTA_IMG_INVALID && state != ESP_OTA_IMG_ABORTED)) return;
+
+        const auto marker = loadMarker();
+        if (marker.id[0] && strcmp(marker.version, HYGROW_FIRMWARE_VERSION) != 0) {
+            ledSetFirmwareStatus(FirmwareLedStatus::Failed);
+        }
     }
 }
 
@@ -235,7 +253,10 @@ void firmwareTrialHealthy()
     }
     if (!pendingTrial.exchange(false)) return;
     if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) pendingTrial = true;
-    else if (trialTimer) esp_timer_stop(trialTimer);
+    else {
+        if (trialTimer) esp_timer_stop(trialTimer);
+        ledSetFirmwareStatus(FirmwareLedStatus::Succeeded);
+    }
 }
 
 void pollFirmwareUpdate(const String &apiBase, const char *deviceId, uint32_t epoch, const uint8_t bootstrap[32],
@@ -262,6 +283,7 @@ void pollFirmwareUpdate(const String &apiBase, const char *deviceId, uint32_t ep
     const auto job = result["job"].as<JsonObjectConst>();
     if (job.isNull() || stageUpdate(apiBase, token, job, deviceId, epoch, bootstrap, stillOwned)) return;
 
+    ledSetFirmwareStatus(FirmwareLedStatus::Failed);
     request["jobId"] = job["id"];
     request["result"] = "failed";
     payload = "";

@@ -172,6 +172,7 @@ void sensorTaskWrapper(void *parameter)
 
 void setup()
 {
+    ledStatusInit();
     firmwareTrialInit();
     Serial.begin(115200);
     delay(1000); // Give serial monitor time to connect
@@ -251,7 +252,6 @@ void setup()
         Serial.println("FATAL: LittleFS telemetry storage could not be mounted.");
         Serial.println("Sensor and network tasks will NOT be started — halting here.");
         Serial.println("Check the filesystem before initializing or restoring it.");
-        ledStatusInit();
         // Distinct solid magenta — reserved exclusively for this failure
         // mode so it's never confused with a runtime sensor-error color or
         // the multi-sensor-failure white strobe. See ledFilesystemHaltSolid()
@@ -267,10 +267,6 @@ void setup()
     // 1b. Neutralize invalid or reserved pins
     // before any sensor init code gets a chance to touch it.
     enforceForbiddenPins();
-
-    // 1c. Bring up the status LED before either task starts, so it's
-    // available the moment the sensor task begins reporting health.
-    ledStatusInit();
 
     // 2. Pin Network Task to Core 0 (Handles Wi-Fi, the web server, WebSockets, LittleFS)
     // Periodic cloud requests run on a separate notification-driven worker;

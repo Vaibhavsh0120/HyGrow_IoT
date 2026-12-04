@@ -190,6 +190,12 @@ The board downloads through HyGrow Cloud while it has internet access. The
 browser or phone can be on a different network. Keep the board powered while
 it downloads and restarts.
 
+Starting with firmware 3.2.9, the onboard status LED blinks cyan while downloading,
+turns white while verifying the image, and blinks blue twice while the new firmware
+starts and checks in. It briefly turns green after a successful update or blinks
+red after a failed update or rollback, then resumes its normal status indication.
+When upgrading from an older build, the new LED patterns begin after the restart.
+
 The firmware checks the board-specific authorization, the release size and SHA-256
 digest, and the ESP32 image before selecting the inactive app slot for startup.
 If the transfer is interrupted, the board keeps booting its current firmware.

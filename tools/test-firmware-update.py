@@ -22,12 +22,15 @@ using esp_ota_handle_t = int;
 struct esp_partition_t {};
 using FirmwareDownloadAllowed = bool (*)(uint32_t);
 static unsigned clockMs, aborted, completed;
+static unsigned verificationSignals;
 static bool denied, writeFails;
 static std::vector<uint8_t> flashed;
 static std::vector<uint8_t> bootloader(5000, 0xE9);
 uint32_t millis() { return clockMs; }
 void delay(unsigned ms) { clockMs += ms; }
 bool stillOwned(uint32_t epoch) { return epoch == 7 && !(denied && flashed.size() >= 100); }
+enum class FirmwareLedStatus { Verifying };
+void ledSetFirmwareStatus(FirmwareLedStatus) { ++verificationSignals; }
 
 struct HTTPClient {
     std::vector<uint8_t> payload;
@@ -96,17 +99,17 @@ int main() {
     mbedtls_md_update(&hash, payload.data(), payload.size());
     mbedtls_md_finish(&hash, expected.data());
     auto transfer = [&](HTTPClient client) {
-        clockMs = aborted = completed = 0;
+        clockMs = aborted = completed = verificationSignals = 0;
         return writeImage(client, &target, payload.size(), expected.data(), 7, stillOwned);
     };
 
-    assert(transfer({payload}) && completed == 1 && aborted == 0 && flashed == payload);
+    assert(transfer({payload}) && completed == 1 && aborted == 0 && flashed == payload && verificationSignals == 1);
     auto wrongImage = payload;
     wrongImage.back() = 0;
-    assert(!transfer({wrongImage}) && completed == 0 && aborted == 1);
+    assert(!transfer({wrongImage}) && completed == 0 && aborted == 1 && verificationSignals == 1);
     auto truncated = payload;
     truncated.pop_back();
-    assert(!transfer({truncated}) && completed == 0 && aborted == 1);
+    assert(!transfer({truncated}) && completed == 0 && aborted == 1 && verificationSignals == 0);
     assert(!transfer({payload, 0, true}) && clockMs == downloadIdleTimeoutMs && aborted == 1);
     assert(!transfer({payload, 0, false, true}) && clockMs == downloadTimeoutMs && aborted == 1);
     denied = true;

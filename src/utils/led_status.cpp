@@ -12,6 +12,10 @@ static uint32_t pairingColor = 0;
 static uint32_t pairingStartedAt = 0;
 static bool pairingActive = false;
 static uint8_t activeSignals = 0;
+static bool filesystemHalted = false;
+static FirmwareLedStatus firmwareStatus = FirmwareLedStatus::Idle;
+static uint32_t firmwareStatusStartedAt = 0;
+constexpr uint32_t firmwareResultDurationMs = 4000;
 
 static void ledLock() {
     if (ledMutex) xSemaphoreTake(ledMutex, portMAX_DELAY);
@@ -28,7 +32,42 @@ static void showColorLocked(uint32_t color) {
 }
 
 static void showStatusLocked() {
-    if (activeSignals == 0) showColorLocked(pairingActive ? pairingColor : sensorColor);
+    if (filesystemHalted) {
+        showColorLocked(pixel.Color(255, 0, 255));
+        return;
+    }
+
+    const uint32_t elapsed = millis() - firmwareStatusStartedAt;
+    if (elapsed >= firmwareResultDurationMs &&
+        (firmwareStatus == FirmwareLedStatus::Succeeded || firmwareStatus == FirmwareLedStatus::Failed)) {
+        firmwareStatus = FirmwareLedStatus::Idle;
+    }
+    const uint32_t pulse = elapsed % 1200;
+    switch (firmwareStatus) {
+        case FirmwareLedStatus::Downloading:
+            showColorLocked(elapsed % 600 < 300 ? pixel.Color(0, 255, 255) : 0);
+            break;
+        case FirmwareLedStatus::Verifying:
+            showColorLocked(pixel.Color(255, 255, 255));
+            break;
+        case FirmwareLedStatus::Starting:
+            showColorLocked(pulse < 150 || (pulse >= 300 && pulse < 450) ? pixel.Color(0, 0, 255) : 0);
+            break;
+        case FirmwareLedStatus::Succeeded:
+            showColorLocked(pixel.Color(0, 255, 0));
+            break;
+        case FirmwareLedStatus::Failed:
+            showColorLocked(elapsed % 500 < 250 ? pixel.Color(255, 0, 0) : 0);
+            break;
+        case FirmwareLedStatus::Idle:
+            if (activeSignals == 0) showColorLocked(pairingActive ? pairingColor : sensorColor);
+            break;
+    }
+}
+
+static void showSignalLocked(uint32_t color) {
+    if (filesystemHalted || firmwareStatus != FirmwareLedStatus::Idle) showStatusLocked();
+    else showColorLocked(color);
 }
 
 // Color Map matching your specification:
@@ -73,17 +112,28 @@ void ledUpdatePairing(bool open, uint32_t now) {
     ledUnlock();
 }
 
+void ledSetFirmwareStatus(FirmwareLedStatus status) {
+    ledLock();
+    const uint32_t now = millis();
+    if (firmwareStatus != status) {
+        firmwareStatus = status;
+        firmwareStatusStartedAt = now;
+    }
+    showStatusLocked();
+    ledUnlock();
+}
+
 void ledBlink(uint8_t r, uint8_t g, uint8_t b, uint8_t times, uint16_t onMs, uint16_t offMs) {
     ledLock();
     ++activeSignals;
     ledUnlock();
     for (uint8_t i = 0; i < times; i++) {
         ledLock();
-        showColorLocked(pixel.Color(r, g, b));
+        showSignalLocked(pixel.Color(r, g, b));
         ledUnlock();
         delay(onMs);
         ledLock();
-        showColorLocked(0);
+        showSignalLocked(0);
         ledUnlock();
         delay(offMs);
     }
@@ -143,5 +193,8 @@ void ledMultiSensorFailure() {
 // filesystem image" — and nothing else on this board ever produces it.
 // Call once (not in a loop) — it just sets the pixel and returns.
 void ledFilesystemHaltSolid() {
-    ledSetSolid(255, 0, 255);
+    ledLock();
+    filesystemHalted = true;
+    showStatusLocked();
+    ledUnlock();
 }

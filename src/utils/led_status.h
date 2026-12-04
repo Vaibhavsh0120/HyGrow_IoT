@@ -10,6 +10,11 @@ void ledCycleErrors(const bool sensorErrors[], const bool sensorEnabled[]);
 // Refresh the green pairing blink from the BOOT task without delaying it.
 void ledUpdatePairing(bool open, uint32_t now);
 
+enum class FirmwareLedStatus : uint8_t { Idle, Downloading, Verifying, Starting, Succeeded, Failed };
+
+// Temporarily overrides pairing and sensor status. The regular LED refresh animates and clears it.
+void ledSetFirmwareStatus(FirmwareLedStatus status);
+
 // Multiple enabled sensors failed at once (2 or more). Distinct from the
 // single-sensor per-color cycle in ledCycleErrors() on purpose — a fast
 // solid-white strobe reads unambiguously as "several things are wrong,
