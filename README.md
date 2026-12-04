@@ -6,7 +6,7 @@
 <p align="center"><strong>ESP32-S3 sensor firmware with onboard diagnostics and offline telemetry.</strong></p>
 
 <p align="center">
-  <a href="VERSION"><img src="https://img.shields.io/badge/firmware-3.2.5-0E4F3B" alt="Firmware version 3.2.5"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/firmware-3.2.7-0E4F3B" alt="Firmware version 3.2.7"></a>
   <a href="https://github.com/Vaibhavsh0120/HyGrow_IoT/actions/workflows/verify.yml"><img src="https://github.com/Vaibhavsh0120/HyGrow_IoT/actions/workflows/verify.yml/badge.svg?branch=main" alt="Firmware verification"></a>
   <a href="#what-you-need"><img src="https://img.shields.io/badge/board-ESP32--S3%20N16R8-292929" alt="ESP32-S3 N16R8 board"></a>
 </p>
@@ -167,6 +167,43 @@ Follow these steps for an enrolled board. Wire the probes using the [default GPI
 PlatformIO bundles the matching Web Doctor into every firmware build. For a
 routine upgrade, run the firmware upload command in step 4. This preserves
 saved settings and pairing in NVS and the telemetry queue in LittleFS.
+
+### Wireless firmware updates
+
+Boards running 3.2.6 or earlier need one firmware-only USB upgrade to 3.2.7
+or later using their existing enrollment credentials. This saves the board's
+factory enrollment to NVS so the public firmware image can boot with the
+same identity. Keep the existing NVS, LittleFS, and two-slot partition layout.
+New boards can receive this firmware when they are provisioned.
+
+During USB provisioning, build with PlatformIO, read the installed bootloader
+from ESP32-S3 flash at `0x0` for `0x8000` bytes, then run
+`python tools/provision-ota-bootloader.py <readback-file>`. Copy the two printed
+fields into the private `secrets.h` and rebuild the personalized application.
+Install it into the board's verified running app slot. Preserve the bootloader,
+partition table, OTA metadata, NVS and LittleFS during that application upload.
+The ESP32 compares the installed bootloader to the provisioned fingerprint at
+each boot. An unverified bootloader leaves wireless updates unavailable.
+
+The first owner can use **Manage devices → Firmware update** in HyGrow.
+The board downloads through HyGrow Cloud while it has internet access. The
+browser or phone can be on a different network. Keep the board powered while
+it downloads and restarts.
+
+The firmware checks the board-specific authorization, the release size and SHA-256
+digest, and the ESP32 image before selecting the inactive app slot for startup.
+If the transfer is interrupted, the board keeps booting its current firmware.
+The new firmware has three minutes to boot and upload a current sensor report.
+If it fails that check or reboots before confirming, the bootloader falls back
+to the last working app slot. The update writes the app slot and OTA metadata.
+The existing pairing, calibration, and LittleFS telemetry stay in place.
+
+A `firmware-v<version>` tag on `main` publishes a stable release. A
+`firmware-test-v<version>` tag publishes an opt-in test release. Set the tag to
+the value in [`VERSION`](VERSION). The workflow builds
+`hygrow-esp32-s3-n16r8.bin` with the public example configuration. Run a physical
+test update and interrupt power during a download and a trial boot before
+promoting a version to stable.
 
 ### Calibrate the water level
 

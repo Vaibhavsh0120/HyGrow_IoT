@@ -1,5 +1,6 @@
 #include "device_pairing.h"
 #include "coolify_tls.h"
+#include "firmware_update.h"
 #include "pairing_crypto.h"
 #include "pairing_outbox.h"
 #include "state.h"
@@ -16,8 +17,16 @@
 #include <WiFiClientSecure.h>
 #include <atomic>
 #include <esp_wifi.h>
+#include <mdns.h>
 #include <sys/time.h>
 #include <utility>
+
+#ifndef HYGROW_OTA_BOOTLOADER_BYTES
+#define HYGROW_OTA_BOOTLOADER_BYTES 0
+#endif
+#ifndef HYGROW_OTA_BOOTLOADER_SHA256_HEX
+#define HYGROW_OTA_BOOTLOADER_SHA256_HEX ""
+#endif
 
 namespace {
 constexpr char serviceUuid[] = "3cee0001-4819-4b53-83bd-3ba4284b1fb5";
@@ -68,7 +77,9 @@ struct Lock {
 };
 bool s_enabled = false;
 bool s_storageReady = false;
+bool s_updateReady = false;
 uint8_t s_bootstrap[32];
+String s_backend;
 char s_deviceId[32];
 Credentials s_current;
 Credentials s_candidate;
@@ -101,6 +112,51 @@ String s_input;
 String s_frame;
 CloudAccessToken s_token;
 TelemetryClockAnchor s_clockAnchor;
+
+struct FactoryEnrollment {
+    char backend[256] {};
+    uint8_t bootstrap[32] {};
+    uint32_t bootloaderBytes = 0;
+    uint8_t bootloaderSha256[32] {};
+};
+
+bool loadFactoryEnrollment()
+{
+    FactoryEnrollment enrollment;
+    const String configured = HYGROW_SETUP_API_URL;
+    bool persisted = false;
+    if (HYGROW_SETUP_BOOTSTRAP_KEY_HEX[0] || configured.length())
+    {
+        if (!configured.startsWith("https://") || configured.length() >= sizeof(enrollment.backend) ||
+            !pairingCrypto::decode(HYGROW_SETUP_BOOTSTRAP_KEY_HEX, sizeof(enrollment.bootstrap), enrollment.bootstrap)) return false;
+        strlcpy(enrollment.backend, configured.c_str(), sizeof(enrollment.backend));
+        if (pairingCrypto::decode(HYGROW_OTA_BOOTLOADER_SHA256_HEX, sizeof(enrollment.bootloaderSha256), enrollment.bootloaderSha256))
+            enrollment.bootloaderBytes = HYGROW_OTA_BOOTLOADER_BYTES;
+        Preferences storage;
+        FactoryEnrollment saved;
+        if (storage.begin("hygrow_factory", false))
+        {
+            const bool unchanged = storage.getBytesLength("enrollment") == sizeof(saved) &&
+                storage.getBytes("enrollment", &saved, sizeof(saved)) == sizeof(saved) && memcmp(&saved, &enrollment, sizeof(saved)) == 0;
+            persisted = unchanged || storage.putBytes("enrollment", &enrollment, sizeof(enrollment)) == sizeof(enrollment);
+        }
+    }
+    else
+    {
+        Preferences storage;
+        if (!storage.begin("hygrow_factory", true) || storage.getBytesLength("enrollment") != sizeof(enrollment) ||
+            storage.getBytes("enrollment", &enrollment, sizeof(enrollment)) != sizeof(enrollment)) return false;
+        enrollment.backend[sizeof(enrollment.backend) - 1] = '\0';
+        if (!String(enrollment.backend).startsWith("https://")) return false;
+        persisted = true;
+    }
+    s_backend = enrollment.backend;
+    memcpy(s_bootstrap, enrollment.bootstrap, sizeof(s_bootstrap));
+    s_updateReady = persisted && firmwareBootloaderMatches(enrollment.bootloaderSha256, enrollment.bootloaderBytes);
+    if (enrollment.bootloaderBytes && !s_updateReady)
+        webLog(0, LOG_WARN, "Wireless updates unavailable until bootloader verification succeeds.");
+    return true;
+}
 
 bool windowOpen(uint32_t now, uint32_t started)
 {
@@ -508,7 +564,7 @@ String jsonString(const JsonDocument &doc)
 
 String api(const char *path)
 {
-    String base = HYGROW_SETUP_API_URL;
+    String base = s_backend;
     if (base.endsWith("/")) base.remove(base.length() - 1);
     return base + "/api/device-setup/" + path;
 }
@@ -621,7 +677,7 @@ bool currentReading(SavedTelemetry &reading)
     return true;
 }
 
-int sendTelemetry(Credentials &record, const SavedTelemetry &reading)
+int sendTelemetry(Credentials &record, const SavedTelemetry &reading, bool current)
 {
     if (s_resetRequested || !token(record)) return 0;
     JsonDocument inner, request;
@@ -630,6 +686,7 @@ int sendTelemetry(Credentials &record, const SavedTelemetry &reading)
     JsonObject status = inner["status"].to<JsonObject>();
     writeTelemetryJson(status, reading.snapshot, reading.recordedUptime);
     status["uploadIntervalMs"] = currentConfig.interval_cloud_ms;
+    if (current) status["firmwareOtaReady"] = s_updateReady && firmwareSlotsReady();
     if (inner.overflowed()) return 0;
     const String payload = jsonString(inner);
     request["deviceId"] = s_deviceId;
@@ -652,7 +709,7 @@ String allowedWebOrigin(AsyncWebServerRequest *request)
 {
     const auto *header = request->getHeader("Origin");
     if (!header) return {};
-    const String backend = HYGROW_SETUP_API_URL;
+    const String &backend = s_backend;
     const int path = backend.indexOf('/', 8); // after https://
     const String origin = path < 0 ? backend : backend.substring(0, path);
     return header->value() == origin ? origin : String();
@@ -726,11 +783,9 @@ uint32_t pairingCloudLastOk() { return s_lastCloudOk; }
 
 void pairingInit(AsyncWebServer &server)
 {
-    const String backend = HYGROW_SETUP_API_URL;
     const auto initial = telemetryRead();
     strlcpy(s_deviceId, initial.hardwareId, sizeof(s_deviceId));
-    s_enabled = validId(s_deviceId, sizeof(s_deviceId) - 1) && backend.startsWith("https://") &&
-        pairingCrypto::decode(HYGROW_SETUP_BOOTSTRAP_KEY_HEX, sizeof(s_bootstrap), s_bootstrap);
+    s_enabled = validId(s_deviceId, sizeof(s_deviceId) - 1) && loadFactoryEnrollment();
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
@@ -881,6 +936,12 @@ void pairingNetworkLoop()
         MDNS.addService("hygrow", "tcp", 80);
         MDNS.addServiceTxt("hygrow", "tcp", "deviceId", pairingDeviceId());
         MDNS.addServiceTxt("hygrow", "tcp", "path", statusPath);
+        // Keep the familiar short hostname and give each board its own address for automatic discovery.
+        mdns_ip_addr_t address {};
+        address.addr.type = ESP_IPADDR_TYPE_V4;
+        address.addr.u_addr.ip4.addr = ESP_IP4TOADDR(ip[0], ip[1], ip[2], ip[3]);
+        if (mdns_delegate_hostname_add(pairingDeviceId(), &address) != ESP_OK)
+            webLog(0, LOG_WARN, "Could not advertise the unique local device hostname.");
         s_mdnsAddress = ip;
     }
 
@@ -1012,7 +1073,7 @@ void pairingCloudWork()
             else if (!reading.capturedAt) error = "Waiting for clock synchronization.";
             else
             {
-                const int code = sendTelemetry(record, reading);
+                const int code = sendTelemetry(record, reading, true);
                 if (code == 401 || code == 403) error = "HyGrow rejected this device's cloud identity.";
                 else if (code <= 0) error = "Could not connect to HyGrow cloud.";
                 else if (code < 200 || code >= 300) error = "HyGrow cloud could not accept the reading.";
@@ -1024,9 +1085,18 @@ void pairingCloudWork()
             else
             {
                 s_lastCloudOk = millis();
+                firmwareTrialHealthy();
+                if (s_updateReady && s_token.value.length())
+                {
+                    pollFirmwareUpdate(api("firmware"), s_deviceId, record.ownershipEpoch, s_bootstrap, s_token.value, post,
+                        [](uint32_t epoch) {
+                            Lock lock;
+                            return !s_resetRequested && s_state == JoinState::Idle && s_current.ownershipEpoch == epoch;
+                        });
+                }
                 if (peekTelemetryOutbox(reading, s_clockAnchor))
                 {
-                    const int archived = sendTelemetry(record, reading);
+                    const int archived = sendTelemetry(record, reading, false);
                     if ((archived >= 200 && archived < 300) || archived == 400 || archived == 422)
                         removeTelemetryOutboxEntry();
                 }

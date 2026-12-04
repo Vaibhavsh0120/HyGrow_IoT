@@ -24,6 +24,11 @@
 #define HYGROW_SETUP_BOOTSTRAP_KEY_HEX ""
 #define HYGROW_SETUP_API_URL ""
 
+// Set by tools/provision-ota-bootloader.py after reading the installed
+// bootloader over USB. An empty fingerprint keeps OTA disabled for this board.
+#define HYGROW_OTA_BOOTLOADER_BYTES 0
+#define HYGROW_OTA_BOOTLOADER_SHA256_HEX ""
+
 // --- Web Doctor Admin Password (single-owner login) ---
 // Used when the board has no saved password. An empty value uses the default
 // pairing password on enrolled boards and opens setup on unenrolled boards.

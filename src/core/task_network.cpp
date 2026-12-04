@@ -18,6 +18,7 @@
 #include "telemetry.h"
 #include "local_network.h"
 #include "device_pairing.h"
+#include "firmware_update.h"
 #include "web_doctor.h"
 #include <WiFi.h>
 #include <AsyncTCP.h>
@@ -56,6 +57,7 @@ void initNetworkTask()
 
 void networkTaskLoop()
 {
+    firmwareTrialWatchdog();
     ws.cleanupClients();
     WaterCalibrationResult water{};
     if (takeWaterCalibrationResult(water) && wsClientIsAuthed(water.clientId))
@@ -106,8 +108,6 @@ void networkTaskLoop()
         requestCloudWork();
     }
 }
-
-// (configureOtaRoutes removed)
 
 void broadcastVitals()
 {

@@ -1,0 +1,77 @@
+name: Release firmware
+
+on:
+  push:
+    tags:
+      - 'firmware-v*'
+      - 'firmware-test-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          case "$GITHUB_REF_NAME" in
+            "firmware-v$version") git merge-base --is-ancestor HEAD origin/main ;;
+            "firmware-test-v$version") ;;
+            *) echo 'Firmware tag does not match VERSION' >&2; exit 1 ;;
+          esac
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install platformio==6.1.18
+      - name: Build the universal OTA application
+        run: |
+          cp example.secrets.h secrets.h
+          pio run -e esp32-s3-n16r8
+          pio run -e esp32-s3-n16r8 -t buildfs
+          cp .pio/build/esp32-s3-n16r8/firmware.bin hygrow-esp32-s3-n16r8.bin
+          size=$(stat -c %s hygrow-esp32-s3-n16r8.bin)
+          (( size >= 65536 && size <= 0x300000 ))
+          sha256sum hygrow-esp32-s3-n16r8.bin
+      - name: Run firmware regression suite
+        run: python tools/test-all.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-application
+          path: hygrow-esp32-s3-n16r8.bin
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-application
+      - name: Publish the application asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" == firmware-test-v* ]]; then
+            channel=(--prerelease --latest=false)
+          else
+            channel=(--latest)
+          fi
+          gh release create "$GITHUB_REF_NAME" hygrow-esp32-s3-n16r8.bin \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${channel[@]}"

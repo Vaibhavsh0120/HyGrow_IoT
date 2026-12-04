@@ -3,6 +3,7 @@
 #include "src/core/state.h"
 #include "src/core/task_network.h"
 #include "src/core/device_pairing.h"
+#include "src/core/firmware_update.h"
 #include "src/core/task_sensor.h"
 #include "src/core/pin_safety.h"
 #include "src/utils/led_status.h"
@@ -171,6 +172,7 @@ void sensorTaskWrapper(void *parameter)
 
 void setup()
 {
+    firmwareTrialInit();
     Serial.begin(115200);
     delay(1000); // Give serial monitor time to connect
 
@@ -245,6 +247,7 @@ void setup()
     // Preserve saved data when the partition cannot be mounted.
     if (!currentVitals.littlefs_ok)
     {
+        firmwareTrialWatchdog(true);
         Serial.println("FATAL: LittleFS telemetry storage could not be mounted.");
         Serial.println("Sensor and network tasks will NOT be started — halting here.");
         Serial.println("Check the filesystem before initializing or restoring it.");
