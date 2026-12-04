@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.7**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.8**, telemetry schema: **1**, discovery protocol: **1**.
 
 Firmware 3.2.6 and later let the configured HTTPS HyGrow origin read the paired
 LAN status route after the browser grants local network access. The LAN request
@@ -62,7 +62,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.7",
+  "firmwareVersion": "3.2.8",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -103,7 +103,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.7",
+  "firmwareVersion": "3.2.8",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
