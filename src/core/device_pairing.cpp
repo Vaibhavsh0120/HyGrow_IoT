@@ -753,11 +753,13 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
     }
     const auto nonce = value["nonce"] | "";
     uint8_t nonceBytes[16];
+    const bool revealWifi = value["wifiAccess"].is<JsonObjectConst>();
+    const char *purpose = revealWifi ? "lan-wifi-v1\n" : "lan-v1\n";
     if (!owner.ownershipEpoch || s_resetRequested || !value["ownershipEpoch"].is<uint32_t>() ||
         value["ownershipEpoch"].as<uint32_t>() != owner.ownershipEpoch ||
         (strlen(nonce) != 24 && strlen(nonce) != 32) ||
         !pairingCrypto::decode(nonce, strlen(nonce) / 2, nonceBytes) ||
-        !pairingCrypto::verify(owner.lanKey, "lan-v1\n" + String(s_deviceId) + "\n" +
+        !pairingCrypto::verify(owner.lanKey, String(purpose) + s_deviceId + "\n" +
             String(owner.ownershipEpoch) + "\n" + nonce, value["proof"] | ""))
     {
         sendOwnedStatus(request, 403, origin);
@@ -767,7 +769,47 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
     packet["requestNonce"] = nonce;
     packet["ownershipEpoch"] = owner.ownershipEpoch;
     const auto snapshot = telemetryRead();
-    writeTelemetryJson(packet["status"].to<JsonObject>(), snapshot, telemetryUptimeMs());
+    auto status = packet["status"].to<JsonObject>();
+    writeTelemetryJson(status, snapshot, telemetryUptimeMs());
+    status["savedWifiSsid"] = owner.ssid;
+    if (revealWifi)
+    {
+        // Credential reads require local physical access and the device admin password.
+        // Keep them separate from routine encrypted telemetry, including reconnect polling.
+        static std::atomic<uint32_t> lastWifiRead {0};
+        const uint32_t now = millis();
+        uint32_t previous = lastWifiRead.load();
+        if (!pairingWindowOpen() || !owner.ssid[0] ||
+            (previous && now - previous < 3000) || !lastWifiRead.compare_exchange_strong(previous, now))
+        {
+            sendOwnedStatus(request, 403, origin);
+            return;
+        }
+        JsonDocument authorization;
+        if (!pairingCrypto::decrypt(owner.lanKey, value["wifiAccess"], 384, authorization) ||
+            authorization["nonce"].as<String>() != nonce ||
+            authorization["action"].as<String>() != "reveal_wifi")
+        {
+            sendOwnedStatus(request, 403, origin);
+            return;
+        }
+        const String supplied = authorization["adminPassword"] | "";
+        if (!supplied.length() || supplied.length() > doctorPasswordMax || !auth_check_password(supplied))
+        {
+            sendOwnedStatus(request, 403, origin);
+            return;
+        }
+        {
+            Lock lock;
+            if (s_resetRequested || s_current.ownershipEpoch != owner.ownershipEpoch ||
+                strcmp(s_current.ssid, owner.ssid) || strcmp(s_current.password, owner.password))
+            {
+                sendOwnedStatus(request, 409, origin);
+                return;
+            }
+        }
+        status["savedWifiPassword"] = owner.password;
+    }
     if (packet.overflowed() ||
         !pairingCrypto::encrypt(owner.lanKey, jsonString(packet), encrypted.to<JsonObject>()))
     {
