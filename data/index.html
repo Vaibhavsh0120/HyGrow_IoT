@@ -76,7 +76,7 @@
     <!-- Fonts/Icons are self-hosted from data/fonts/ via @font-face in
          style.css. No network requests — this device may only ever be
          reachable on a local network with no internet uplink at all. -->
-    <link rel="stylesheet" href="css/style.css?v=3.2.14">
+    <link rel="stylesheet" href="css/style.css?v=3.2.15">
 </head>
 <body class="bg-[#000000] text-on-background font-body-md h-screen w-screen overflow-hidden flex relative tracking-wide">
 
@@ -294,7 +294,7 @@
          see the #sideNav/#bottomNav comments above); below lg there's no
          fixed sidebar to clear, #bottomNav is a bottom-docked bar instead,
          so ml-0 now covers both phone and tablet widths. -->
-    <main class="ml-0 lg:ml-[320px] flex-1 h-screen overflow-y-auto p-4 md:p-8 relative z-10 transition-all duration-300">
+    <main class="ml-0 lg:ml-[320px] flex-1 h-screen overflow-y-auto p-4 md:p-8 relative z-10">
         <div id="connection-notice" role="status" aria-live="polite" class="hidden liquid-glass rounded-2xl border border-white/10 p-4 mb-4 text-white font-body-md"></div>
 
         <!-- PAGE 0: Dashboard & Vitals -->
@@ -491,7 +491,6 @@
                 <div class="absolute top-6 md:top-8 right-6 md:right-8 text-right z-10">
                     <div class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest mb-1">Current Reading</div>
                     <div class="font-display-lg text-display-lg text-secondary" id="sensor-current-val">--</div>
-                    <button id="btn-open-water-calibration" type="button" class="hidden bg-secondary-container text-on-secondary-container font-label-md px-4 py-3 rounded-xl">Calibrate water level</button>
                 </div>
                 <div class="flex-1 w-full mt-16 md:mt-12 relative" id="sensor-canvas-container">
                     <!-- Canvas injected by JS -->
@@ -676,44 +675,35 @@
 
         <!-- PAGE 8: System Settings -->
         <section class="page-section flex-col gap-8 hidden" id="page-8">
-            <header class="flex justify-between items-end pb-4 border-b border-[rgba(255,255,255,0.08)]">
-                <h2 class="font-headline-lg text-headline-lg text-white">System Settings</h2>
-                <button id="btn-logout" class="liquid-glass text-error font-label-md px-4 py-2 rounded-xl border border-error/30 hover:bg-error-container/20 flex items-center gap-2 transition-all">
-                    <span class="material-symbols-outlined text-[20px]" data-icon="power_off"></span> Logout
+
+            <header class="hg-settings-page-header">
+                <h2 id="device-settings-title" tabindex="-1" class="font-headline-lg text-headline-lg text-white">System Settings</h2>
+                <button id="btn-logout" type="button" class="hg-settings-button liquid-glass rounded-xl text-error border-error/30 hover:bg-error-container/20">
+                    <span class="material-symbols-outlined" data-icon="power_off" aria-hidden="true"></span> Log out
                 </button>
             </header>
-            <!-- Settings cards are grouped by what they configure. Hardware
-                 and diagnostic cards span the full width.
-
-                 Section label style (uppercase, tracking-widest,
-                 text-on-surface-variant) matches the eyebrow labels already
-                 used on dashboard tiles elsewhere in this app (e.g. "Uplink
-                 Status", "Heap Free" on page-0) rather than introducing a new
-                 divider style — same visual language, just reused as a group
-                 header here. -->
-            <div class="flex flex-col gap-8 pb-12">
-
-                <!-- ACCESS: who can reach the device and how. Network
-                     Settings (Wi-Fi) and Change Password
-                     (dashboard admin auth) are both "how you get in" concerns,
-                     grouped together for the first time — previously these
-                     were adjacent only by coincidence of column order. Both
-                     cards are naturally similar height (three-ish fields
-                     each), so pairing them on lg doesn't reintroduce the old
-                     stretch/mismatch problem. -->
-                <div class="flex flex-col gap-4">
-                    <h3 class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest">Access</h3>
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-                    <p id="settings-app-pairing-note" class="hidden text-on-surface-variant">Manage Wi-Fi and device ownership with Bluetooth in the HyGrow app.</p>
-                    <div id="settings-network-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                        <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Network Settings</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Configure Wi-Fi for a legacy board.</p>
+            <div class="hg-settings-layout">
+                <section class="liquid-glass hg-settings-card" aria-labelledby="device-access-title">
+                    <h3 id="device-access-title" class="hg-settings-card-title">
+                        <span class="material-symbols-outlined hg-settings-icon" data-icon="lock" aria-hidden="true"></span> Device access
+                    </h3>
+                    <div id="settings-app-pairing-note" class="hidden hg-settings-app-note">
+                        <span class="material-symbols-outlined hg-settings-icon hg-settings-info" data-icon="wifi" aria-hidden="true"></span>
+                        <div>
+                            <strong>Wi-Fi and device owners</strong>
+                            <p class="text-on-surface-variant">Manage both from Settings → Manage devices in the HyGrow app.</p>
+                        </div>
+                    </div>
+                    <div class="hg-settings-access-grid">
+                    <div id="settings-network-card" class="hg-settings-form">
+                        <h4 class="hg-settings-form-title">Wi-Fi network</h4>
+                        <p class="text-on-surface-variant">Connect this board to Wi-Fi.</p>
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-wifi-ssid">SSID</label>
-                            <input id="cfg-wifi-ssid" maxlength="32" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Network Name" type="text"/>
+                            <label class="font-label-md text-on-surface-variant" for="cfg-wifi-ssid">Network name (SSID)</label>
+                            <input id="cfg-wifi-ssid" maxlength="32" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Network name" type="text"/>
                         </div>
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-wifi-pass">Password</label>
+                            <label class="font-label-md text-on-surface-variant" for="cfg-wifi-pass">Wi-Fi password</label>
                             <div class="hg-secret-field">
                                 <input id="cfg-wifi-pass" maxlength="64" autocomplete="off" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Leave blank to keep current password" type="password"/>
                                 <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-wifi-pass" aria-label="Show Wi-Fi Password">
@@ -727,22 +717,23 @@
                              (save_wifi in command_handlers.cpp), this is a UX
                              nicety that fails fast before the round trip. -->
                         <p id="cfg-wifi-error" role="alert" class="hidden font-label-sm text-label-sm text-error"></p>
-                        <button id="btn-save-wifi" class="w-full bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all mt-2">Update Network</button>
+                        <button id="btn-save-wifi" type="button" class="hg-settings-button bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all">Update Network</button>
                     </div>
-                    <div id="settings-password-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                        <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Change Password</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Change the password used for pairing and Web Doctor.</p>
+                    <div id="settings-password-card" class="hg-settings-form">
+                        <h4 class="hg-settings-form-title">Change device password</h4>
+                        <p class="text-on-surface-variant">Used to sign in to Web Doctor and pair the board.</p>
+                        <div class="hg-settings-password-fields">
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-pass-current">Current Password</label>
+                            <label class="font-label-md text-on-surface-variant" for="cfg-pass-current">Current password</label>
                             <div class="hg-secret-field">
-                                <input id="cfg-pass-current" maxlength="64" autocomplete="current-password" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-on-surface-variant outline-none font-body-md" type="password"/>
+                                <input id="cfg-pass-current" maxlength="64" autocomplete="current-password" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" type="password"/>
                                 <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-pass-current" aria-label="Show Current Password">
                                     <span class="material-symbols-outlined" data-icon="visibility"></span>
                                 </button>
                             </div>
                         </div>
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-pass-new">New Password</label>
+                            <label class="font-label-md text-on-surface-variant" for="cfg-pass-new">New password</label>
                             <div class="hg-secret-field">
                                 <input id="cfg-pass-new" maxlength="64" autocomplete="new-password" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Empty" type="password"/>
                                 <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-pass-new" aria-label="Show New Password">
@@ -751,7 +742,7 @@
                             </div>
                         </div>
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-md text-on-surface-variant" for="cfg-pass-confirm">Confirm New Password</label>
+                            <label class="font-label-md text-on-surface-variant" for="cfg-pass-confirm">Confirm new password</label>
                             <div class="hg-secret-field">
                                 <input id="cfg-pass-confirm" maxlength="64" autocomplete="new-password" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md" placeholder="Empty" type="password"/>
                                 <button type="button" class="hg-secret-toggle" data-reveal-target="cfg-pass-confirm" aria-label="Show Confirm New Password">
@@ -759,33 +750,17 @@
                                 </button>
                             </div>
                         </div>
+                        </div>
                         <p id="cfg-pass-error" role="alert" class="hidden font-label-sm text-label-sm text-error"></p>
-                        <button id="btn-change-password" class="w-full bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all mt-2">Update Password</button>
+                        <button id="btn-change-password" type="button" class="hg-settings-button bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all">Update Password</button>
                     </div>
                     </div>
-                </div>
+                </section>
 
-                <!-- BEHAVIOR: how the app looks and behaves, not how it
-                     connects to anything external. Display is purely local
-                     (browser-saved, never touches the device); Feature Flags
-                     (currently just Demo Mode) changes device sensor
-                     behavior. Grouped together as "things you toggle to
-                     change how this dashboard/device acts day to day",
-                     distinct from Access (credentials).
-                     Display and Feature Flags are stretched to match height
-                     (grid's default row-stretch behavior — no items-start
-                     override here, unlike Access above) so Display's shorter
-                     content doesn't visibly trail off next to Feature Flags'
-                     toggle+button rows; Display's own content is pushed to
-                     the top of that stretched height via mt-auto on nothing
-                     below it, so the extra space reads as intentional
-                     breathing room rather than a stray gap. -->
-                <div class="flex flex-col gap-4">
-                    <h3 class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest">Behavior</h3>
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                    <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                        <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Display</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Choose how the dashboard looks on this device. Saved locally in this browser.</p>
+                <div class="hg-settings-pair">
+                    <div class="liquid-glass hg-settings-card">
+                        <h3 class="hg-settings-card-title"><span class="material-symbols-outlined hg-settings-icon hg-settings-info" data-icon="monitoring" aria-hidden="true"></span> Display</h3>
+                        <p class="text-on-surface-variant">Your theme preference is saved in this browser.</p>
                         <div class="flex flex-col gap-2">
                             <label class="font-label-md text-on-surface-variant" for="cfg-theme-select">Dashboard Theme</label>
                             <select id="cfg-theme-select" class="bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-primary focus:ring-1 focus:ring-primary outline-none font-body-md">
@@ -796,42 +771,31 @@
                         </div>
                     </div>
 
-                    <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6" id="settings-feature-flags-card">
-                        <h3 class="font-headline-md text-headline-md text-white border-b border-white/10 pb-2">Feature Flags</h3>
-                        <p class="text-on-surface-variant text-body-md mb-2">Toggle whole-system behaviors. Demo Mode requires a reboot to apply; changes here aren't sent to the device until you hit Save.</p>
+                    <div class="liquid-glass hg-settings-card" id="settings-feature-flags-card">
+                        <h3 class="hg-settings-card-title"><span class="material-symbols-outlined hg-settings-icon hg-settings-caution" data-icon="science" aria-hidden="true"></span> Demo mode</h3>
 
                         <div class="flex items-center justify-between gap-4">
                             <span class="flex flex-col gap-0.5">
-                                <span class="font-label-md text-label-md text-white">Demo Mode</span>
-                                <span class="font-label-sm text-label-sm text-on-surface-variant">Simulate sensor data instead of reading real hardware. Useful for testing the dashboard before wiring anything up.</span>
+                                <span class="font-label-md text-label-md text-white">Simulate all sensors</span>
+                                <span class="font-label-sm text-label-sm text-on-surface-variant">Use sample readings to test the dashboard. Reboot the board after saving.</span>
                             </span>
                             <label class="hg-toggle">
                                 <input class="sr-only peer" id="cfg-demo-mode" aria-label="Simulate all sensors" type="checkbox"/>
                                 <span class="hg-toggle-track"></span>
                             </label>
                         </div>
-                        <div class="flex flex-col sm:flex-row gap-3">
-                            <button id="btn-save-features" class="flex-1 bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Save</button>
-                            <button id="btn-discard-features" class="hidden flex-1 bg-transparent border border-white/10 text-on-surface-variant font-label-md py-3 rounded-xl hover:text-white hover:border-white/30 transition-all">Discard Changes</button>
+                        <div class="hg-settings-actions">
+                            <button id="btn-save-features" type="button" class="hg-settings-button bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Save</button>
+                            <button id="btn-discard-features" type="button" class="hg-settings-button hidden bg-transparent border border-white/10 text-on-surface-variant rounded-xl hover:text-white hover:border-white/30 transition-all">Discard Changes</button>
                         </div>
-                    </div>
-                    </div>
                 </div>
 
-                <!-- HARDWARE: physical device configuration — pin
-                     assignments/sensor enable state and sample/push timing.
-                     Both cards are already full width on their own (no
-                     lg:col-span-2 needed anymore since each section is a
-                     single-column flow now, not a 2-col grid cell — the old
-                     "lg:col-span-2 matches lg:grid-cols-2" comment no longer
-                     applies since there's no outer 2-col grid left to span
-                     across). Both still stack to full width at every
-                     breakpoint, same rendered result as before. -->
-                <div class="flex flex-col gap-4">
-                    <h3 class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-widest">Hardware</h3>
-                <div id="settings-pinout-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                    <h3 class="font-headline-md text-headline-md text-white">Sensor Implementation Config</h3>
-                    <p class="text-on-surface-variant text-body-md mb-2">Manage physical hardware pinouts and status. GPIO numbers stay saved and visible; use each card's <strong class="text-white font-bold">Enabled</strong> switch to turn a sensor on or off. TDS, pH, and water-level signals need ADC1 pins (GPIO1–10). USB, boot, flash/PSRAM, and status LED pins are reserved. Changes aren't sent until you hit Save.</p>
+                <div id="settings-pinout-card" class="liquid-glass hg-settings-card">
+                    <h3 id="sensor-settings-title" tabindex="-1" class="hg-settings-card-title">
+                        <span class="material-symbols-outlined hg-settings-icon" data-icon="settings_input_component" aria-hidden="true"></span> Sensor hardware
+                    </h3>
+                    <p class="text-on-surface-variant">Enable sensors or change their GPIO pins, then save and reboot.</p>
+                    <p class="text-on-surface-variant text-label-sm">TDS, pH, and water-level signals use GPIO 1–10 (ADC1). USB, boot, flash, PSRAM, and the status LED use reserved pins.</p>
                     <!-- Client-side pin validation banner (Part 4.2) — hidden by
                          default, shown by app.js when any pin field is 19, 20, or
                          a forbidden/duplicate value. Styled consistently with the
@@ -840,41 +804,21 @@
                         <span class="material-symbols-outlined" data-icon="warning"></span>
                         <span id="pin-validation-error-text">GPIO 19 and 20 are reserved for USB on this board and can't be used for a sensor. Change that pin and try again.</span>
                     </div>
-                    <!-- Shown only while Demo Mode is on — every pin field below is
-                         locked at the DEMO_MODE_PIN sentinel on the device, so editing
-                         them here would be immediately overwritten (or rejected) and
-                         is only ever confusing. See cfg-demo-mode's change handler and
-                         updateConfigForm() in app.js, which toggle #pinout-demo-lock
-                         and each field's [disabled] together from the same "demo"
-                         value in every config frame.
-
-                         A real <button>, not a <div role="status"> (Part 6.3) — the
-                         banner names exactly where to go fix this ("Turn off Demo
-                         Mode in Feature Flags"), so it now scrolls the Feature Flags
-                         card (#settings-feature-flags-card, same page) into view on
-                         click AND on Enter/Space, instead of just describing the fix
-                         and leaving the user to scroll and find it themselves. See
-                         btn-term-jump-latest-style wiring for #pinout-demo-lock in
-                         app.js. role="status" is dropped since a <button> already has
-                         correct semantics; the live-region behavior wasn't doing
-                         anything for a banner that's only ever shown/hidden in
-                         response to a user's own toggle, never asynchronously behind
-                         their back. -->
                     <button type="button" class="hidden w-full text-left liquid-glass border-l-4 border-secondary/60 p-4 rounded-2xl text-on-surface-variant font-body-md flex items-center gap-2 shadow-lg cursor-pointer hover:bg-white/5 transition-colors" id="pinout-demo-lock">
                         <span class="material-symbols-outlined text-secondary" data-icon="science"></span>
-                        <span>Demo Mode is on — every sensor pin below is simulated and locked. Turn off Demo Mode in <span class="underline">Feature Flags</span> to edit real pin assignments.</span>
+                        <span>Demo mode locks these pins. <span class="underline">Open demo mode settings</span> to turn it off.</span>
                         <span class="material-symbols-outlined text-[18px] ml-auto shrink-0" data-icon="chevron_right"></span>
                     </button>
-                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        <div class="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
-                            <div class="flex justify-between items-center">
-                                <span class="text-white font-label-md font-bold">Water Level</span>
+                    <div class="hg-settings-sensor-grid">
+                        <div class="hg-settings-sensor">
+                            <div class="hg-settings-sensor-header">
+                                <span class="hg-settings-sensor-title"><span class="material-symbols-outlined hg-settings-info" data-icon="water_drop" aria-hidden="true"></span>Water level</span>
                                 <button data-reset-sensor="wl" class="text-on-surface-variant hover:text-white text-label-sm underline underline-offset-2">Reset</button>
                             </div>
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <span class="text-on-surface-variant font-label-sm">Sig:</span>
+                            <div class="hg-settings-pin-fields">
+                                <span class="text-on-surface-variant font-label-sm">Signal</span>
                                 <input id="cfg-pin-wl" aria-label="Water level signal GPIO" data-pin-field="1" min="1" max="47" class="bg-black/50 border border-white/10 rounded-lg px-2 py-1 text-white text-sm w-16" type="number" value="1"/>
-                                <span class="text-on-surface-variant font-label-sm">Pwr:</span>
+                                <span class="text-on-surface-variant font-label-sm">Power</span>
                                 <input id="cfg-pin-wlp" aria-label="Water level power GPIO" data-pin-field="1" min="1" max="47" class="bg-black/50 border border-white/10 rounded-lg px-2 py-1 text-white text-sm w-16" type="number" value="5"/>
                             </div>
                             <div class="flex items-center justify-between gap-2 mt-1">
@@ -885,8 +829,8 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
-                            <div class="flex justify-between items-center">
+                        <div class="hg-settings-sensor">
+                            <div class="hg-settings-sensor-header">
                                 <span class="text-white font-label-md font-bold">BH1750 Light (I2C)</span>
                                 <button data-reset-sensor="light" class="text-on-surface-variant hover:text-white text-label-sm underline underline-offset-2">Reset</button>
                             </div>
@@ -904,9 +848,9 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
-                            <div class="flex justify-between items-center">
-                                <span class="text-white font-label-md font-bold">TDS Sensor</span>
+                        <div class="hg-settings-sensor">
+                            <div class="hg-settings-sensor-header">
+                                <span class="hg-settings-sensor-title"><span class="material-symbols-outlined hg-settings-info" data-icon="science" aria-hidden="true"></span>TDS</span>
                                 <button data-reset-sensor="tds" class="text-on-surface-variant hover:text-white text-label-sm underline underline-offset-2">Reset</button>
                             </div>
                             <div class="flex items-center gap-2">
@@ -921,9 +865,9 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
-                            <div class="flex justify-between items-center">
-                                <span class="text-white font-label-md font-bold">DHT22 Air</span>
+                        <div class="hg-settings-sensor">
+                            <div class="hg-settings-sensor-header">
+                                <span class="hg-settings-sensor-title"><span class="material-symbols-outlined hg-settings-info" data-icon="thermostat" aria-hidden="true"></span>Air temperature and humidity</span>
                                 <button data-reset-sensor="dht" class="text-on-surface-variant hover:text-white text-label-sm underline underline-offset-2">Reset</button>
                             </div>
                             <div class="flex items-center gap-2">
@@ -938,9 +882,9 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
-                            <div class="flex justify-between items-center">
-                                <span class="text-white font-label-md font-bold">pH Sensor</span>
+                        <div class="hg-settings-sensor">
+                            <div class="hg-settings-sensor-header">
+                                <span class="hg-settings-sensor-title"><span class="material-symbols-outlined hg-settings-info" data-icon="science" aria-hidden="true"></span>pH</span>
                                 <button data-reset-sensor="ph" class="text-on-surface-variant hover:text-white text-label-sm underline underline-offset-2">Reset</button>
                             </div>
                             <div class="flex items-center gap-2">
@@ -955,9 +899,9 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
-                            <div class="flex justify-between items-center">
-                                <span class="text-white font-label-md font-bold">DS18B20 Water</span>
+                        <div class="hg-settings-sensor">
+                            <div class="hg-settings-sensor-header">
+                                <span class="hg-settings-sensor-title"><span class="material-symbols-outlined hg-settings-info" data-icon="thermostat" aria-hidden="true"></span>Water temperature</span>
                                 <button data-reset-sensor="wt" class="text-on-surface-variant hover:text-white text-label-sm underline underline-offset-2">Reset</button>
                             </div>
                             <div class="flex items-center gap-2">
@@ -973,25 +917,27 @@
                             </div>
                         </div>
                     </div>
-                    <button id="btn-save-pins" class="w-full bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all mt-2">Save Pinout Config (Requires Reboot)</button>
-                    <button id="btn-discard-pins" class="hidden w-full bg-transparent border border-white/10 text-on-surface-variant font-label-md py-3 rounded-xl hover:text-white hover:border-white/30 transition-all">Discard Changes</button>
+                    <div class="hg-settings-actions">
+                    <button id="btn-save-pins" type="button" class="hg-settings-button bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all">Save hardware settings</button>
+                    <button id="btn-discard-pins" type="button" class="hg-settings-button hidden bg-transparent border border-white/10 text-on-surface-variant rounded-xl hover:text-white hover:border-white/30 transition-all">Discard changes</button>
+                    </div>
                 </div>
 
                 <!-- Timing card -->
-                <div id="settings-timing-card" class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6">
-                    <h3 class="font-headline-md text-headline-md text-white">Timing</h3>
-                    <p class="text-on-surface-variant text-body-md mb-2">Adjust sample rate and push cadence. All values in milliseconds (2000&ndash;60000).</p>
-                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div id="settings-timing-card" class="liquid-glass hg-settings-card">
+                    <h3 class="hg-settings-card-title"><span class="material-symbols-outlined hg-settings-icon hg-settings-info" data-icon="schedule" aria-hidden="true"></span> Readings and reports</h3>
+                    <p class="text-on-surface-variant">Set each interval between 2,000 and 60,000 milliseconds.</p>
+                    <div class="hg-settings-timing-grid">
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-read">Sensor Sample Rate</label>
+                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-read">Sensor read interval (ms)</label>
                             <input id="cfg-int-read" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="2000"/>
                         </div>
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-ws">WebSocket Push</label>
+                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-ws">Dashboard refresh interval (ms)</label>
                             <input id="cfg-int-ws" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="1000"/>
                         </div>
                         <div class="flex flex-col gap-2">
-                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-vit">Vitals Push</label>
+                            <label class="font-label-sm text-on-surface-variant" for="cfg-int-vit">Device status interval (ms)</label>
                             <input id="cfg-int-vit" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="1000"/>
                         </div>
                         <div id="settings-cloud-timing" class="hidden flex flex-col gap-2">
@@ -999,28 +945,20 @@
                             <input id="cfg-int-cloud" min="2000" max="60000" step="100" class="bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-white text-sm" type="number" value="10000"/>
                         </div>
                     </div>
-                    <button id="btn-save-intervals" class="w-full bg-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/20 transition-all mt-2">Save Timing</button>
-                </div>
+                    <button id="btn-save-intervals" type="button" class="hg-settings-button bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all">Save Timing</button>
                 </div>
 
-                <!-- SYSTEM: destructive/whole-device actions, kept as its
-                     own section (own eyebrow + red-bordered card) so it
-                     reads as a distinct danger zone rather than just
-                     another card in the Hardware group above it. -->
-                <div class="flex flex-col gap-4">
-                    <h3 class="font-label-sm text-label-sm text-error uppercase tracking-widest">System</h3>
-                <div class="liquid-glass rounded-3xl p-6 md:p-8 flex flex-col gap-6 items-start border border-error/30">
-                    <h3 class="font-headline-md text-headline-md text-error flex items-center gap-2"><span class="material-symbols-outlined" data-icon="warning"></span> Memory &amp; Power</h3>
-                    <p class="text-on-surface-variant text-body-md mb-2">Perform hard system resets. Use with caution.</p>
-                    <div class="flex flex-col sm:flex-row gap-4 w-full">
-                        <button id="btn-reboot" class="flex-1 bg-white/5 border border-white/10 text-white font-label-md py-3 rounded-xl hover:bg-white/10 transition-all flex items-center justify-center gap-2">
-                            <span class="material-symbols-outlined text-[20px]" data-icon="restart_alt"></span> Reboot Device
+                <div class="liquid-glass hg-settings-card hg-settings-danger">
+                    <h3 class="hg-settings-card-title"><span class="material-symbols-outlined hg-settings-icon text-error" data-icon="warning" aria-hidden="true"></span> Restart and reset</h3>
+                    <p class="text-on-surface-variant">Restart to apply saved hardware changes. Factory reset erases the board’s saved configuration.</p>
+                    <div class="hg-settings-actions">
+                        <button id="btn-reboot" type="button" class="hg-settings-button bg-white/5 border border-white/10 text-white rounded-xl hover:bg-white/10">
+                            <span class="material-symbols-outlined" data-icon="restart_alt" aria-hidden="true"></span> Restart device
                         </button>
-                        <button id="btn-factory-reset" class="flex-1 bg-error-container/20 border border-error/50 text-error font-label-md py-3 rounded-xl hover:bg-error-container/40 transition-all flex items-center justify-center gap-2">
-                            <span class="material-symbols-outlined text-[20px]" data-icon="delete_forever"></span> Factory Reset
+                        <button id="btn-factory-reset" type="button" class="hg-settings-button bg-error-container/20 border border-error/50 text-error rounded-xl hover:bg-error-container/40">
+                            <span class="material-symbols-outlined" data-icon="delete_forever" aria-hidden="true"></span> Factory reset
                         </button>
                     </div>
-                </div>
                 </div>
             </div>
         </section>
@@ -1053,10 +991,10 @@
     </main>
 
     <!-- Load Local Modular Scripts -->
-    <script src="js/charts.js?v=3.2.14"></script>
-    <script src="js/terminal.js?v=3.2.14"></script>
-    <script src="js/telemetry-view.js?v=3.2.14"></script>
-    <script src="js/app.js?v=3.2.14"></script>
+    <script src="js/charts.js?v=3.2.15"></script>
+    <script src="js/terminal.js?v=3.2.15"></script>
+    <script src="js/telemetry-view.js?v=3.2.15"></script>
+    <script src="js/app.js?v=3.2.15"></script>
 
 </body>
 </html>

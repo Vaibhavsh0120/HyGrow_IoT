@@ -49,9 +49,11 @@ fs.mkdirSync(output, { recursive: true });
         const waterCard = page.locator('#water-level-calibration');
         assert.ok(await waterCard.evaluate(card => card.scrollWidth <= card.clientWidth + 1));
         await page.evaluate(() => switchTab(5));
-        await page.getByRole('button', {name:'Calibrate water level', exact:true}).click();
-        assert.ok(await waterCard.isVisible());
-        await page.evaluate(() => switchTab(8));
+        assert.equal(await page.getByRole('button', {name:'Calibrate water level', exact:true}).count(), 0);
+        await page.evaluate(() => { location.hash = 'calibration'; });
+        await waterCard.waitFor({ state: 'visible' });
+        await page.evaluate(() => { location.hash = 'sensor-settings'; });
+        await page.locator('#sensor-settings-title').waitFor({ state: 'visible' });
         await page.setViewportSize({width:390,height:844});
         for (const [label, id] of [
             ['Wi-Fi Password','cfg-wifi-pass'],
@@ -94,7 +96,7 @@ fs.mkdirSync(output, { recursive: true });
         assert.equal(await page.getByLabel('Cloud upload interval (ms)').inputValue(), '30000');
         assert.equal(await page.getByRole('checkbox', { name: 'Upload sensor readings' }).count(), 0);
 
-        for (const width of [320,390]) {
+        for (const width of [320,390,834,1194,1440,1728]) {
             await page.setViewportSize({width,height:844});
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
         }

@@ -2321,3 +2321,136 @@ body.offline-preview main.p-4 {
 [data-pin-field] { min-height: 44px; }
 .hg-toggle { min-height: 44px; align-items: center; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--hg-primary); outline-offset: 3px; }
+
+#page-8 {
+  --hg-settings-info: #a7c9ff;
+  --hg-settings-caution: #e7c281;
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  min-width: 0;
+  gap: 1.25rem;
+}
+.light #page-8 { --hg-settings-info: #285b96; --hg-settings-caution: #815013; }
+.hg-settings-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-end: 1rem;
+  border-block-end: 1px solid var(--hg-surface-border);
+}
+.hg-settings-page-header h2 { font-size: clamp(1.6rem, 4vw, 2.5rem); line-height: 1.15; }
+.hg-settings-layout { display: grid; min-width: 0; gap: 1rem; padding-block-end: 2.5rem; }
+.hg-settings-card {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0.8rem;
+  border-radius: 1.125rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.hg-settings-card-title,
+.hg-settings-sensor-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--hg-on-background);
+  font-weight: 700;
+}
+.hg-settings-card-title { font-size: clamp(1rem, 2.2vw, 1.25rem); line-height: 1.35; }
+.hg-settings-icon {
+  display: inline-grid;
+  flex: 0 0 2rem;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.625rem;
+  background: var(--hg-surface-alt-5);
+  color: var(--hg-secondary);
+  font-size: 1.125rem;
+}
+.hg-settings-info { color: var(--hg-settings-info); }
+.hg-settings-caution { color: var(--hg-settings-caution); }
+.hg-settings-icon.text-error { color: var(--hg-error); }
+.hg-settings-app-note:not(.hidden) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  background: var(--hg-surface-alt-5);
+}
+.hg-settings-app-note strong { color: var(--hg-on-background); font-size: 0.9rem; }
+.hg-settings-app-note p { font-size: 0.875rem; }
+.hg-settings-access-grid,
+.hg-settings-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: stretch;
+  gap: 1rem;
+}
+.hg-settings-access-grid { align-items: start; }
+.hg-settings-form:not(.hidden) {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--hg-surface-border);
+  border-radius: 0.75rem;
+}
+.hg-settings-form-title { font-weight: 700; color: var(--hg-on-background); }
+.hg-settings-password-fields,
+.hg-settings-sensor-grid,
+.hg-settings-timing-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+}
+.hg-settings-sensor-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.hg-settings-password-fields > *,
+.hg-settings-timing-grid > * { min-width: 0; }
+.hg-settings-card input:not([type="checkbox"]),
+.hg-settings-card select { min-width: 0; min-height: 44px; }
+.hg-settings-sensor {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--hg-surface-border);
+  background: var(--hg-surface-alt-5);
+}
+.hg-settings-sensor-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.hg-settings-sensor-header button { flex: 0 0 auto; min-height: 2.75rem; }
+.hg-settings-sensor-title .material-symbols-outlined { flex: 0 0 auto; font-size: 1.125rem; }
+.hg-settings-pin-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; }
+.hg-settings-pin-fields input { width: 3.75rem; }
+.hg-settings-actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.5rem; }
+.hg-settings-button:not(.hidden) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-self: start;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0.55rem 1rem;
+  font-weight: 600;
+  text-align: center;
+}
+.hg-settings-button .material-symbols-outlined { flex: 0 0 auto; font-size: 1.1rem; }
+.hg-settings-danger { border-color: color-mix(in srgb, var(--hg-error) 35%, var(--hg-surface-border)); }
+.hg-settings-card [tabindex="-1"] { scroll-margin-top: 1rem; }
+@media (max-width: 540px) {
+  .hg-settings-card .hg-settings-button:not(.hidden) { width: 100%; }
+}

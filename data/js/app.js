@@ -844,6 +844,7 @@ function handleAuthResult(msg) {
         if (msg.token) setStoredAuthToken(msg.token);
         deviceAuthenticated = true;
         showAuthPanel('none');
+        if (!hasAuthenticatedOnce) openPanelLink();
         refreshSensorStatuses();
         renderCurrentReadings();
         if (pendingRestart && pendingRestart.confirmed) {
@@ -1294,7 +1295,6 @@ function updateWaterCalibration() {
     const millivolts = waterProbeSignal();
     const needsCalibration = waterCalibrationNeeded();
     document.getElementById('dash-wl-calibration')?.classList.toggle('hidden', !needsCalibration);
-    document.getElementById('btn-open-water-calibration')?.classList.toggle('hidden', currentTabId !== 5 || !deviceAuthenticated);
     const capture = document.getElementById('btn-capture-water-level');
     if (!capture) return;
     if (state === 'offline' || state === 'disabled' || state === 'demo') waterEmptyMv = null;
@@ -1321,7 +1321,14 @@ function openWaterCalibration() {
     document.getElementById('water-calibration-title')?.focus({ preventScroll: true });
 }
 
-function openCalibrationLink() {
+function openPanelLink() {
+    if (!deviceAuthenticated) return;
+    if (location.hash === '#settings' || location.hash === '#sensor-settings') {
+        switchTab(8);
+        const target = location.hash === '#settings' ? 'device-settings-title' : 'sensor-settings-title';
+        document.getElementById(target)?.focus();
+        return;
+    }
     if (location.hash === '#water-level-calibration') return openWaterCalibration();
     const target = { '#tds-calibration': 'tds-calibration-title', '#ph-calibration': 'ph-calibration-title',
         '#calibration': 'calibration-title' }[location.hash];
@@ -2006,9 +2013,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initNavigation();
     initBottomNav();
     initSensorCardLinks();
-    openCalibrationLink();
-    window.addEventListener('hashchange', openCalibrationLink);
-    document.getElementById('btn-open-water-calibration').addEventListener('click', openWaterCalibration);
+    window.addEventListener('hashchange', openPanelLink);
     const waterResult = document.getElementById('water-calibration-result');
     document.getElementById('btn-restart-water-calibration').addEventListener('click', () => {
         waterEmptyMv = null;
