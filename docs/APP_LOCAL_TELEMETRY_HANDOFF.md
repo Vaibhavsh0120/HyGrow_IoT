@@ -2,6 +2,8 @@
 
 Firmware: **3.2.16**, telemetry schema: **1**, discovery protocol: **1**.
 
+[IoT overview](../README.md) · [Board setup](BOARD_SETUP.md) · [Cloud telemetry](#paired-cloud-telemetry)
+
 Firmware 3.2.6 and later let the configured HTTPS HyGrow origin read the paired
 LAN status route after the browser grants local network access. The LAN request
 proof and encrypted telemetry response are required for both browser and native
@@ -98,8 +100,8 @@ Host: 192.168.0.42
 
 The response is HTTP **200**, `Content-Type: application/json`, with
 `Cache-Control: no-store, max-age=0`. GET and OPTIONS have read-only CORS support.
-This route needs no dashboard login. It contains telemetry and identity only;
-passwords, Firebase credentials, config and controls remain outside this API.
+This route needs no dashboard login. It exposes telemetry and device identity.
+Credentials, configuration, and device controls use separate interfaces.
 
 Example values below are illustrative, not measurements from a physical board:
 
@@ -326,3 +328,63 @@ paired uploads and backlog recovery after WAN returns; a changed DHCP lease;
 two boards answering; sensor disconnect/null/demo behavior; phone permission
 denial; and status/dashboard responsiveness during cloud
 timeouts. Check free heap and task stack high-water marks during that soak test.
+
+## Paired cloud telemetry
+
+Paired boards upload signed telemetry automatically to the HyGrow API on
+Oracle. Unpaired boards keep readings local. The API issues short-lived device
+tokens. The firmware keeps them in memory and requests new ones using the
+enrolled board key after expiry or restart. **Settings → Readings and reports**
+includes the upload interval for paired boards.
+
+Cloud connections verify TLS certificate chains. The cloud worker starts
+network time synchronization and waits for a valid clock without blocking the
+local dashboard. Networks that block SNTP can prevent cloud uploads, while
+local telemetry remains available. The firmware trusts Let's Encrypt's ISRG
+roots for `https://hygrow-india.duckdns.org`. Use `HYGROW_SETUP_ROOT_CA` if a
+different API origin needs a different CA.
+
+An enrolled device buffers up to 24 hours of measured readings during an
+outage. After a cold start, it uses uptime to record samples until its clock
+synchronizes. History from that boot can then backfill with the original
+capture times. If the device restarts again before synchronizing, those
+untimed samples cannot be dated and will be skipped.
+
+The app uses backend receipt time to detect stale devices. A separate cloud
+worker keeps local updates responsive during internet timeouts. Check
+[Web Doctor](WEB_DOCTOR.md#using-the-dashboard) for upload errors.
+
+### Startup and ownership
+
+On startup the board restores its saved configuration and derives its device
+ID from the factory eFuse MAC. An unenrolled board with saved Wi-Fi settings
+offers read-only LAN status. An enrolled board resumes a saved owner or
+pending claim, or opens Bluetooth setup for a new claim. First pairing
+requires internet so the HyGrow API can confirm ownership.
+
+A firmware-only USB upload preserves the device ID and saved pairing.
+[Recovery and troubleshooting](WEB_DOCTOR.md#recovery-and-troubleshooting)
+
+### Device name and pairing
+
+The board uses its hardware ID for enrollment. It advertises as `HyGrow-XXXX`
+over Bluetooth before pairing. Renaming it in the app preserves its Device ID
+and UID. [Enrollment and first pairing](BOARD_SETUP.md#first-setup)
+
+The board sends signed readings to `/api/device-setup/telemetry`. The API
+checks the board's identity and pairing generation, saves its latest reading in
+PostgreSQL, and assigns measurements to the crop cycle active at capture time.
+The backend queues raw readings for delivery to MongoDB, which retains them for
+seven days. In Cloud mode the app reads the latest sample and history through
+the API.
+
+### Telemetry layout
+
+The cloud snapshot includes device identity, the readings and health fields
+described in the [local sample](#2-read-the-latest-sample), and two backend
+fields. `ownershipEpoch` identifies the current pairing generation.
+`lastUpdated` records when the backend received that sample. Compact LAN
+status uses board timing and sets `lastUpdated` to `null`.
+
+Deploy the matching Coolify backend and app reader before flashing this firmware
+for cloud use.
