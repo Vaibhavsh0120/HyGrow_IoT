@@ -29,6 +29,14 @@ CONTENT_TYPES = {
     ".svg": "image/svg+xml",
 }
 ASSET_DIRECTORIES = {"css", "js", "fonts", "icons"}
+TEXT_EXTENSIONS = {".html", ".css", ".js", ".json", ".svg"}
+
+
+def read_asset(source: Path) -> bytes:
+    content = source.read_bytes()
+    if source.suffix in TEXT_EXTENSIONS and b"\r" in content:
+        raise ValueError(f"Save {source.relative_to(ROOT)} with LF line endings before building Web Doctor assets.")
+    return content
 
 
 def embed_assets(destination: Path) -> None:
@@ -52,7 +60,7 @@ def embed_assets(destination: Path) -> None:
             continue
 
         name = f"webAsset{len(records)}"
-        content = source.read_bytes()
+        content = read_asset(source)
 
         def emit_array(symbol: str, payload: bytes) -> None:
             arrays.append(f"static const uint8_t {symbol}[] PROGMEM = {{\n")
@@ -82,10 +90,10 @@ def main() -> None:
     if args.embed:
         embed_assets(args.embed)
         return
-    for relative in ASSETS:
+    contents = {relative: read_asset(ROOT / relative) for relative in ASSETS}
+    for relative, content in contents.items():
         source = ROOT / relative
         target = source.with_name(source.name + ".gz")
-        content = source.read_bytes()
         target.write_bytes(gzip.compress(content, compresslevel=9, mtime=0))
         if gzip.decompress(target.read_bytes()) != content:
             raise RuntimeError(f"Compressed asset does not match {relative}")
