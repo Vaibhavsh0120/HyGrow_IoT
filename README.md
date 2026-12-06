@@ -6,7 +6,8 @@
 <p align="center"><strong>ESP32-S3 sensor firmware with onboard diagnostics and offline telemetry.</strong></p>
 
 <p align="center">
-  <a href="VERSION"><img src="https://img.shields.io/badge/firmware-3.2.7-0E4F3B" alt="Firmware version 3.2.7"></a>
+  <a href="https://github.com/Vaibhavsh0120/HyGrow_IoT/releases/latest">Latest stable firmware</a> ·
+  <a href="VERSION">Source version</a> ·
   <a href="https://github.com/Vaibhavsh0120/HyGrow_IoT/actions/workflows/verify.yml"><img src="https://github.com/Vaibhavsh0120/HyGrow_IoT/actions/workflows/verify.yml/badge.svg?branch=main" alt="Firmware verification"></a>
   <a href="#what-you-need"><img src="https://img.shields.io/badge/board-ESP32--S3%20N16R8-292929" alt="ESP32-S3 N16R8 board"></a>
 </p>
@@ -19,6 +20,17 @@
 </p>
 
 This repository contains the [HyGrow](https://github.com/Vaibhavsh0120/HyGrow) firmware and Web Doctor, the dashboard served by the board on your local network.
+
+## Documentation
+
+| Need | Start here |
+| --- | --- |
+| Wire, provision, and use a board | [Wiring diagram](docs/ESP32-S3%20Sensor%20Wiring%20Diagram.png), [first setup](#first-setup), [wireless updates](#wireless-firmware-updates), [Web Doctor](#using-the-dashboard), and [recovery](#recovery-and-troubleshooting) |
+| Integrate the board with an app or backend | [Local discovery and telemetry contract](docs/APP_LOCAL_TELEMETRY_HANDOFF.md) |
+| Maintain and release firmware | [Contributor guide](AGENTS.md), [version and checks](#firmware-version-and-checks), [source version](VERSION), and [published firmware](https://github.com/Vaibhavsh0120/HyGrow_IoT/releases/latest) |
+| Review historical evidence | [3.1.4 code audit](docs/IOT_AUDIT_V3.1.4.md), [October 2026 security review](docs/SECURITY_REVIEW_2026-10-31.md), and [October 2026 hardware verification record](docs/HARDWARE_VERIFICATION_2026_10_31.json). These records describe the older firmware and Firebase configuration. |
+
+## Capabilities
 
 | Feature | What it does |
 | --- | --- |
@@ -101,8 +113,7 @@ safe for direct GPIO powering.
 These GPIO values are the firmware defaults for first boot, factory reset,
 and each sensor's **Reset** action. Previously saved pin settings override
 the defaults. You can change sensor pins and enabled states in
-**Settings → Sensor Implementation Config** after connecting to the device;
-save and reboot to apply changes. The pH sensor starts disabled.
+**Settings → Sensor hardware** after connecting to the device. Select **Save hardware settings** and restart to apply the changes. The pH sensor starts disabled.
 
 <details>
 <summary>Which pins cannot be used for sensors?</summary>
@@ -225,7 +236,7 @@ the wetted part of their sensing strip, so position it across the water-depth
 range you want to monitor. The displayed value estimates depth over the
 calibrated range.
 
-1. In Web Doctor, open **Calibration → Water level**. In **Manage devices**, choose
+1. In Web Doctor, open **Live Calibration → Water level**. In **Manage devices**, choose
    **Calibrate sensor → Water level**. The web app opens Web Doctor in a new tab.
    The mobile app opens it in the app.
 2. With the tank empty and the sensing strip dry, select **Capture empty**.
@@ -333,9 +344,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32s3:UploadSpeed=115200,USBMode=hwcdc,
   The pH guide captures raw probe voltage, so it also works before the first
   calibration. Graph history contains completed sensor cycles; CSV exports
   retain sample identity and sensor state, with blanks for missing values.
-- **Settings:** change Wi-Fi, password, cloud credentials, Demo Mode, sensor
-  pins, and timing. An **Unsaved changes** control stays visible across pages
-  when Settings edits are pending; open it to save or discard each section.
+- **Settings:** change the device password, Demo Mode, sensor hardware, and readings intervals. On unenrolled boards, you can also change Wi-Fi here. Enrolled boards use **Settings → Manage devices** in HyGrow for Wi-Fi and owner changes. The **Unsaved settings** control lets you review and save or discard each pending section.
 - **Terminal:** search device messages and filter warnings/errors. Consecutive
   repeats collapse with a count, and timestamps show time since device startup.
   Pause freezes the view while retaining incoming messages; Resume catches up.
@@ -377,8 +386,8 @@ passwords while you type them. It keeps saved passwords on the board.
 Paired boards upload signed telemetry automatically to the HyGrow API on
 Oracle. Unpaired boards keep readings local. The API issues short-lived device
 tokens. The firmware keeps them in memory and requests new ones using the
-enrolled board key after expiry or restart. Web Doctor's Timing settings include
-the upload interval for paired boards.
+enrolled board key after expiry or restart. **Settings → Readings and reports**
+includes the upload interval for paired boards.
 
 Cloud connections verify TLS certificate chains. The cloud worker starts
 network time synchronization and waits for a valid clock without blocking the
@@ -415,9 +424,10 @@ changing its Device ID or UID.
 
 The board sends signed readings to `/api/device-setup/telemetry`. The API
 checks the board's identity and pairing generation, saves its latest reading in
-PostgreSQL, and assigns measured history to each account's crop cycle at
-capture time. In Cloud mode, the app reads both the latest sample and crop
-history through the API.
+PostgreSQL, and assigns measurements to the crop cycle active at capture time.
+The backend queues raw readings for delivery to MongoDB, which retains them for
+seven days. In Cloud mode the app reads the latest sample and history through
+the API.
 
 ### Telemetry layout
 
@@ -473,15 +483,16 @@ Disabled sensors do not count as failures.
 assets. See the [IoT contributor guide](AGENTS.md) for the synchronized
 version metadata and checks to run before pushing a firmware change.
 
-After a PlatformIO build installs the pinned libraries, run the
-hardware-independent checks from the project root.
+Run the hardware-independent checks from the project root with Python 3, Node.js,
+and a C++17 compiler available as `g++`.
 
 ```powershell
 python tools/test-all.py
 ```
 
-The suite exercises production code against host fixtures. Use a connected
-board to verify sensor readings, local pairing, and physical recovery.
+The suite exercises production firmware and Web Doctor scripts against host fixtures.
+Optional [browser checks](tools/test-dashboard-browser.js) run separately with
+Playwright. Use a connected board to verify sensor readings, pairing, and physical recovery.
 
 ### Regenerate web assets every time the dashboard changes
 
@@ -522,15 +533,8 @@ header for the exact command).
 This repository has no license file yet. Add one before redistributing the
 project if you want to state what others may do with the code.
 
-## Connected-board verification (31 October 2026)
+## Historical connected-board verification
 
-The incomplete local Arduino framework package was reinstalled, followed by a
-clean successful build. Firmware 3.1.4 and LittleFS were uploaded to the connected
-ESP32-S3, with flash hashes verified. NVS settings were preserved and Firebase
-settings updated through the authenticated device interface. Encrypted
-`secrets.h.age` backs up ignored `secrets.h` using the owner's existing age key.
-
-Fresh local and then-current Firestore readings were verified before removing
-an obsolete telemetry document and rule. The verification record includes
-artifact hashes and the scope of the LAN browser checks.
-[October 2026 hardware verification](docs/HARDWARE_VERIFICATION_2026_10_31.json)
+The 31 October 2026 bench run verified firmware 3.1.4 with the Firebase
+configuration in use then. The record contains artifact hashes and LAN checks
+for that setup. [October 2026 hardware verification](docs/HARDWARE_VERIFICATION_2026_10_31.json)

@@ -1,5 +1,9 @@
 # HyGrow IoT guide
 
+Start with the [documentation index](README.md#documentation). The app handoff
+describes the current firmware contract. The 3.1.4 audit and October 2026 reports
+record earlier code and bench evidence.
+
 ## Firmware versioning
 
 - Bump the firmware version before pushing any change to the firmware, its build configuration, or the bundled Web Doctor. Use the next patch version for routine fixes. Documentation and test-only changes keep the current version.

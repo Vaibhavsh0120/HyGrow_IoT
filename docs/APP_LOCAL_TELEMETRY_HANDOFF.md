@@ -5,7 +5,9 @@ Firmware: **3.2.16**, telemetry schema: **1**, discovery protocol: **1**.
 Firmware 3.2.6 and later let the configured HTTPS HyGrow origin read the paired
 LAN status route after the browser grants local network access. The LAN request
 proof and encrypted telemetry response are required for both browser and native
-clients. The onboard Calibration page accepts links for water level, TDS, and pH.
+clients. The onboard **Live Calibration** page accepts links for water level, TDS, and pH.
+Firmware 3.2.15 and later also support `#settings` and `#sensor-settings` for
+the Settings page and its Sensor hardware section.
 Firmware 3.2.12 and later also send `telemetry_boot_id` in Web Doctor's
 `auth_status` frame. It matches the paired LAN status `bootId`. Web Doctor
 uses the numeric `boot_id` to detect restarts. The hosted app opens Web Doctor
@@ -200,29 +202,30 @@ sensor task can leave HTTP working; increasing sample age reveals that state.
    such as 2, 4, 8 and 15 seconds. Resume normal polling after success. Don't
    scan all `192.168.*` IPs or broadcast on every sensor poll.
 6. If local access to a paired device is unavailable, use the authenticated
-   backend snapshot for Coolify and Firestore for legacy deployments. Mark
-   stale cached readings explicitly when neither transport is fresh.
+   HyGrow Cloud snapshot. Mark cached readings as stale when neither
+   transport provides a fresh sample.
 
-The default firmware read cadence is **2 seconds**, dashboard push cadence
-**1 second**, and cloud cadence **10 seconds**. Saved settings override these
-defaults. Settings about sensors can require reboot and will appear in the
-published snapshot after the next completed cycle.
+The effective defaults are **2 seconds** for sensor reads, dashboard refresh,
+and device status updates, and **10 seconds** for the paired upload interval.
+Saved intervals override these defaults within the **2–60 second** range.
+Saved hardware settings take effect after a restart and appear after the next
+completed sample.
 
 Paired boards send signed telemetry to the HyGrow backend. The Coolify API
 issues short-lived device tokens and accepts signed renewals. The firmware
 uses those tokens for paired cloud uploads. The backend stores the latest
-snapshot with the current ownership generation and its receipt timestamp in
-`lastUpdated`. The backend also stores measured
-samples for the crop cycle that was active at capture time. Unpaired boards
+snapshot in PostgreSQL with the current ownership generation and its receipt
+timestamp in `lastUpdated`. It assigns measurements to the crop cycle active
+at capture and queues raw samples for MongoDB delivery. Unpaired boards
 provide local readings only.
 
 Cloud `sampleAgeMs` is the sample age at backend receipt. The
 `sampledUptimeMs` field is the device uptime at capture. Use `lastUpdated`
 for remote reachability. For sample age, add elapsed time
 since `lastUpdated` to the stored `sampleAgeMs`. "Online" is the last upload's
-state and cannot prove the board is still online now. Sensor status/provenance
-metadata is additive; check your existing device document rules permit the
-new fields without weakening owner/device access restrictions.
+state. Use the receipt timestamp to decide whether it is current. Handle
+additive sensor status and provenance fields while preserving device and owner
+authorization in the API.
 
 ## 4. Mobile and web integration constraints
 
@@ -277,7 +280,7 @@ Web Doctor configuration never include the saved password.
   devices can buffer up to 24 hours of measured samples for backfill after
   a network outage.
 - Paired uploads run automatically. Web Doctor shows their status and offers
-  an upload interval in **Timing**.
+  an upload interval in **Settings → Readings and reports**.
 - Discovery uses the core's asynchronous UDP implementation, bounded requests,
   same-subnet source checks and a response budget. The wildcard listener resolves
   the receiving interface afresh and retries a failed initial bind every 5s.
@@ -285,15 +288,9 @@ Web Doctor configuration never include the saved password.
 Run from the IoT directory:
 
 ```powershell
-python tools/test-local-telemetry.py
-python tools/test-local-network.py
-python tools/test-cloud-worker.py
-node tools/test-dashboard-flows.js
-python tools/test-water-level.py
-node tools/test-terminal-flows.js
-node tools/test-telemetry-view.js
-python tools/test-web-assets.py
+python tools/test-all.py
 pio run -e esp32-s3-n16r8
+pio run -e esp32-s3-n16r8 -t buildfs
 ```
 
 The host checks execute production C++ with ESP32/network primitives simulated.

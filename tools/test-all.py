@@ -16,7 +16,9 @@ def main():
             continue
         print(f"\nRunning {test.name}", flush=True)
         subprocess.run([sys.executable, str(test)], cwd=ROOT, check=True)
-    subprocess.run(["node", "tools/test-telemetry-view.js"], cwd=ROOT, check=True)
+    for name in ("test-dashboard-flows.js", "test-telemetry-view.js", "test-terminal-flows.js"):
+        print(f"\nRunning {name}", flush=True)
+        subprocess.run(["node", str(ROOT / "tools" / name)], cwd=ROOT, check=True)
     print("\nAll hardware-independent firmware regressions passed.")
 
 

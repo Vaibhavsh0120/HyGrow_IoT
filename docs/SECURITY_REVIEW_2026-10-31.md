@@ -1,5 +1,9 @@
 # IoT review - 2026-10-31
 
+> Historical review of firmware 3.1.4 and its then-current Firebase setup.
+> For current behavior, see the [firmware documentation](../README.md#documentation)
+> and the [local telemetry handoff](APP_LOCAL_TELEMETRY_HANDOFF.md).
+
 Work stayed on main; no flash, deployment, commit, push or secret-file edits.
 Firmware version and telemetry schema remain 3.1.4 / 1.
 
@@ -17,7 +21,7 @@ Dashboard gzip copies regenerated.
 
 Canonical /status schema 1, UDP 39400 discovery, completed sample identity,
 Firestore fields/nulls and server lastUpdated transform are unchanged.
-Firestore writes no owner metadata. See APP_LOCAL_TELEMETRY_HANDOFF.md.
+Firestore writes no owner metadata. See the [handoff at the reviewed revision](https://github.com/Vaibhavsh0120/HyGrow_IoT/blob/d3807be7b20b7b24247bff2ab9d5dc630ac39fa6/docs/APP_LOCAL_TELEMETRY_HANDOFF.md).
 
 Regression-first tests reproduced password disclosure, uncleared current
 password, concurrent auth set access violation, invalid sensor acceptance and

@@ -39,6 +39,7 @@ class FakeWebSocket {
 
 const context = vm.createContext({
     document: { body: { classList: new Classes() }, getElementById: element, addEventListener: () => {}, querySelectorAll: () => [] },
+    location: { hash: '' },
     window: { location: { hostname: 'hygrow.local' }, addEventListener: () => {} },
     localStorage: {
         getItem: (key) => tokens.get(key) || null,
@@ -108,15 +109,16 @@ assert.equal(context.validateAllPinFields(), true);
 
 // Settings edits stay visible outside Settings and survive a device config
 // refresh. The user can discard each group from the global marker.
-vm.runInContext("hasConfigSnapshot = true; globalConfigCache = { wifi_ssid: 'Old Wi-Fi', wifi_pass: 'secret' };", context);
+vm.runInContext("hasConfigSnapshot = true; globalConfigCache = { wifi_ssid: 'Old Wi-Fi' };", context);
 element('cfg-wifi-ssid').value = 'New Wi-Fi';
-element('cfg-wifi-pass').value = 'secret';
+element('cfg-wifi-pass').value = 'typed-wifi-password';
 context.updateUnsavedChanges();
 assert.equal(element('unsaved-widget').classList.contains('hidden'), false);
 assert.equal(element('unsaved-row-network').classList.contains('hidden'), false);
 assert.equal(element('unsaved-count').innerText, '1 unsaved section');
 context.discardSettingsGroup('network');
 assert.equal(element('cfg-wifi-ssid').value, 'Old Wi-Fi');
+assert.equal(element('cfg-wifi-pass').value, '');
 assert.equal(element('unsaved-widget').classList.contains('hidden'), true);
 
 vm.runInContext('deviceAuthenticated = true; tabsData.enabled[1] = true; tabsData.gpios[1] = 2; tabsData.ok[1] = 1; lastTelemetry = { tds: 812 };', context);
