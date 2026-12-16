@@ -48,6 +48,8 @@ The dashboard, LAN status, and cloud uploads share the same completed sensor sam
 
 ## Documentation
 
+[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a vulnerability](SECURITY.md) · [Reuse requires written permission](LICENSE)
+
 | Guide | Covers |
 | --- | --- |
 | [Board setup](docs/BOARD_SETUP.md) | Pin assignments, first flash, enrollment, and pairing |
@@ -55,8 +57,6 @@ The dashboard, LAN status, and cloud uploads share the same completed sensor sam
 | [Firmware maintenance](docs/FIRMWARE.md) · [Contributor guide](AGENTS.md) | Build tools, checks, release tags, wireless updates, and rollback |
 | [App and telemetry integration](docs/APP_LOCAL_TELEMETRY_HANDOFF.md) | Discovery, encrypted LAN reads, signed cloud uploads, and the sample schema |
 | Historical evidence | [3.1.4 audit](docs/IOT_AUDIT_V3.1.4.md) · [October 2026 security review](docs/SECURITY_REVIEW_2026-10-31.md) · [Bench verification](docs/HARDWARE_VERIFICATION_2026_10_31.json) |
-
-This repository has no license file.
 
 ---
 
