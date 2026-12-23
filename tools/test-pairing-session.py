@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = (ROOT / "src/core/device_pairing.cpp").read_text(encoding="utf-8")
+TELEMETRY = (ROOT / "src/core/telemetry_json.cpp").read_text(encoding="utf-8")
 
 
 def fragment(start, stop):
@@ -19,6 +20,7 @@ FIXTURE = r'''
 #include <string>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <iostream>
 using String = std::string;
 constexpr uint32_t recordMagic = 123;
@@ -37,7 +39,7 @@ JoinState s_state = JoinState::Idle;
 struct Lock { Lock() {} };
 struct { void remove(const char *) {} } s_storage;
 constexpr int WL_CONNECTED = 3;
-struct { int status() { return 0; } String SSID() { return ""; } } WiFi;
+struct { int link = 0; int status() { return link; } String SSID() { return ""; } } WiFi;
 String connected;
 void connect(const Credentials &record) { connected = record.ssid; }
 uint32_t millis() { return 1000; }
@@ -51,16 +53,24 @@ void ledBlink(int,int,int,int,int,int) {}
 enum class PairingLedStatus { Verified, Retry, Joining, Paired };
 void ledSetPairingStatus(PairingLedStatus) {}
 enum SensorID { S_DHT, S_WTEMP, S_TDS, S_LIGHT, S_PH, S_WL };
-struct Sample {
-    int sampleSequence = 1, sampledUptimeMs = 3000;
+struct TelemetrySnapshot {
+    uint32_t sampleSequence = 1, readIntervalMs = 2000;
+    uint64_t sampledUptimeMs = 3000;
+    bool simulated[6]{};
+    bool enabled[6] = {true, true, true, true, true, false};
     struct {
         float temp_c = 23.456, humidity = 66.5, water_temp_c = 20, tds_ppm = 980, lux = 82000;
         float ph_val = NAN, wl_percent = 100, vpd_kpa = 1.2;
+        bool tds_comp_using_fake_water_temp = false;
+        uint32_t last_ok_ms[6] = {1, 1, 1, 1, 1, 1};
+        char last_err[6][2]{};
     } sensors;
 };
-Sample telemetryRead() { return {}; }
-uint64_t telemetryUptimeMs() { return 3800; }
-int telemetrySensorStatus(const Sample &, SensorID id) { return id == S_WL ? 0 : 1; }
+TelemetrySnapshot sample;
+uint64_t uptime = 3800;
+TelemetrySnapshot telemetryRead() { return sample; }
+uint64_t telemetryUptimeMs() { return uptime; }
+''' + TELEMETRY[TELEMETRY.index("uint8_t telemetrySensorStatus"):TELEMETRY.index("static void reading")] + r'''
 bool checkAccess(const String &value) { return value == "fixture"; }
 bool auth_store_password(const String &) { return true; }
 void auth_reset_session_and_lockout() {}
@@ -88,7 +98,12 @@ void status(const char *state, const char *code = nullptr) {
     if (code) response["code"] = code;
 }
 void sendSession(JsonDocument &doc) {
-    assert(measureJson(doc) * 2 + 90 <= 512);
+    assert(measureJson(doc) <= pairingSession::maxPayload);
+    JsonDocument envelope;
+    envelope["iv"] = String(24, '0');
+    envelope["ciphertext"] = String(measureJson(doc) * 2, 'a');
+    envelope["tag"] = String(32, '0');
+    assert(measureJson(envelope) <= 512);
     response.set(doc);
 }
 ''' + fragment("bool validId(", "uint64_t epochMs()") + fragment("void sessionHeader(", "int post(") + r'''
@@ -145,6 +160,7 @@ int main() {
     assert(connected == "new-network" && response["state"] == "joining" && s_recoveringWifi);
     request(R"("command":"status")", ++seq);
     assert(response["state"] == "joining" && response["age"] == 800 && response["v"].size() == 8);
+    assert(response["m"] == true && response["w"] == false && response["i"] == 2000 && response["s"] == 1);
     assert(response["v"][5].isNull() && response["v"][6].isNull() && response["v"][4] == 82000);
     assert(failClaim("wifi_auth") && connected == "old-network");
     request(R"("command":"status")", ++seq);
@@ -174,6 +190,7 @@ int main() {
     assert(failClaim("cloud_unavailable"));
     request(R"("command":"status")", 3);
     assert(response["code"] == "cloud_unavailable" && response["v"].size() == 8);
+    assert(response["m"] == true && response["w"] == false);
     request(R"("command":"join","ssid":"online","password":"test-pass")", 4);
     assert(!s_current.ownershipEpoch && s_candidate.ownershipEpoch == 1 && connected == "online");
     s_state = JoinState::Completing;
@@ -181,6 +198,52 @@ int main() {
     assert(response["code"] == "busy" && s_session.active());
     finishPairing();
     assert(response["state"] == "paired" && response["seq"] == 5 && !pairingWindowOpen() && !s_session.active());
+
+    // Dashboard polls report actual station state independently of internet
+    // access, and do not close an active owner session on Wi-Fi recovery.
+    openWindow();
+    s_state = JoinState::Idle;
+    s_current.ownershipEpoch = 4;
+    s_current.lanKey[0] = 1;
+    request(R"("ownershipEpoch":4,"adminPassword":"fixture")");
+    sample.sampleSequence = 0;
+    request(R"("command":"status")", 1);
+    assert(response["s"] == 0 && response["age"].isNull() && response["i"] == 2000 && response["m"] == true);
+    for (JsonVariantConst value : response["v"].as<JsonArrayConst>()) assert(value.isNull());
+    sample.sampleSequence = 15;
+    sample.readIntervalMs = 60000;
+    sample.simulated[S_DHT] = true;
+    sample.sensors.last_err[S_WTEMP][0] = 'x';
+    sample.sensors.tds_comp_using_fake_water_temp = true;
+    sample.sensors.lux = 0;
+    sample.sensors.ph_val = 7.1f;
+    sample.sensors.last_ok_ms[S_PH] = 0;
+    WiFi.link = WL_CONNECTED;
+    request(R"("command":"status")", 2);
+    assert(response["w"] == true && response["s"] == 15 && response["i"] == 60000 && response["age"] == 800);
+    for (size_t index : {0, 1, 2, 3, 5, 6, 7}) assert(response["v"][index].isNull());
+    assert(response["v"][4] == 0 && s_session.active() && pairingWindowOpen());
+    WiFi.link = 0;
+    sample = TelemetrySnapshot{};
+    sample.enabled[S_WL] = true;
+    sample.sensors.ph_val = 6.28f;
+    sample.sampleSequence = UINT32_MAX;
+    sample.readIntervalMs = 60000;
+    uptime = UINT64_MAX;
+    request(R"("command":"status")", UINT32_MAX - 2);
+    assert(response["v"].size() == 8 && response["s"] == UINT32_MAX && response["i"] == 60000);
+    assert(response["w"] == false && response["m"] == true && response["age"] == uptime - 3000);
+    auto &s = sample.sensors;
+    s.temp_c = s.humidity = s.water_temp_c = s.tds_ppm = s.lux = s.ph_val = s.wl_percent = s.vpd_kpa =
+        -std::numeric_limits<float>::max();
+    request(R"("command":"status")", UINT32_MAX - 1);
+    assert(response["v"].size() == 8 && response["s"] == UINT32_MAX && response["i"] == 60000);
+    s_session.error = "cloud_unavailable";
+    request(R"("command":"status")", UINT32_MAX);
+    assert(response["code"] == "cloud_unavailable" && response["state"] == "error" && response["v"].size() == 8);
+    assert(response["m"] == true && response["w"] == false && response["seq"] == UINT32_MAX);
+    assert(response["age"] == uptime - 3000 && response["challenge"] == s_challenge);
+    std::cout << "Measured BLE dashboard values, sample metadata, Wi-Fi and maximum-size encrypted frames passed.\n";
     std::cout << "Verified pairing session, replay checks, GATT pages, live readings and retry passed.\n";
 }
 '''

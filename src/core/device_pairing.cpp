@@ -553,11 +553,20 @@ void sessionStatus(JoinState job)
     sessionHeader(response, job == JoinState::Joining ? "joining" : job != JoinState::Idle ? "pending" :
                             session.error ? "error" : "verified", session.error);
     const auto snapshot = telemetryRead();
-    if (snapshot.sampleSequence) response["age"] = telemetryUptimeMs() - snapshot.sampledUptimeMs;
+    const uint64_t now = telemetryUptimeMs();
+    if (snapshot.sampleSequence) response["age"] = now >= snapshot.sampledUptimeMs ? now - snapshot.sampledUptimeMs : 0;
     else response["age"] = nullptr;
+    // Keep the v1 payload readable by setup clients. A dashboard requires
+    // m=true before using these values as measurements. Wi-Fi association
+    // alone says nothing about whether HyGrow Cloud is reachable.
+    response["m"] = true;
+    response["w"] = WiFi.status() == WL_CONNECTED;
+    response["i"] = snapshot.readIntervalMs;
+    response["s"] = snapshot.sampleSequence;
     JsonArray readings = response["v"].to<JsonArray>();
     const auto add = [&](SensorID id, float value) {
-        if (telemetrySensorStatus(snapshot, id) != 1 || !std::isfinite(value))
+        if (snapshot.simulated[id] || telemetrySensorStatus(snapshot, id) != 1 || !std::isfinite(value) ||
+            (id == S_TDS && snapshot.sensors.tds_comp_using_fake_water_temp))
             readings.add(nullptr);
         else
             readings.add(std::round(double(value) * 100.0) / 100.0);
@@ -571,6 +580,23 @@ void sessionStatus(JoinState job)
     add(S_PH, s.ph_val);
     add(S_WL, s.wl_percent);
     add(S_DHT, s.vpd_kpa);
+    // A long retry code can use the space reserved for the sample metadata.
+    // Never truncate the authenticated response, omit the error or shift v.
+    if (session.error && measureJson(response) > pairingSession::maxPayload) response.remove("s");
+    if (session.error && measureJson(response) > pairingSession::maxPayload) response.remove("i");
+    // Pathological finite floats can serialize to long exponents. Mark
+    // only the widest readings unavailable until the frame fits.
+    while (measureJson(response) > pairingSession::maxPayload)
+    {
+        size_t widest = 4, index = 0; // null uses four bytes
+        for (size_t i = 0; i < readings.size(); ++i)
+        {
+            const size_t bytes = measureJson(readings[i]);
+            if (bytes > widest) { widest = bytes; index = i; }
+        }
+        if (widest == 4) break;
+        readings[index] = nullptr;
+    }
     sendSession(response);
 }
 

@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.17**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.18**, telemetry schema: **1**, discovery protocol: **1**.
 
 [IoT overview](../README.md) · [Board setup](BOARD_SETUP.md) · [Cloud telemetry](#paired-cloud-telemetry)
 
@@ -70,7 +70,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.17",
+  "firmwareVersion": "3.2.18",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -111,7 +111,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.17",
+  "firmwareVersion": "3.2.18",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -302,7 +302,8 @@ only a prefix.
    `stop` ends setup, except while a cloud ownership commit is in flight.
 5. Status reports sample age in milliseconds as `age` and array `v` in this
    order — air °C, humidity %, water °C, TDS ppm, lux, pH, water level %,
-   VPD kPa. Unavailable values are null. Use these as setup previews.
+   VPD kPa. Unavailable values are null. On 3.2.17 use these as setup
+   previews because the frame cannot distinguish simulated values.
    Regular sample storage and upload continue through the telemetry pipeline.
 
 Encrypted Direct status adds `pairingMode`, `pairingChallenge`, `wifiSsid`
@@ -312,6 +313,29 @@ and `wifiRssi`. For an explicit LAN change use proof purpose
 `adminPassword`, `challenge` from Direct status and action `start_pairing`
 or `stop_pairing`. The challenge rotates after acceptance and expires in
 2 minutes. A LAN-opened window never enables saved Wi-Fi password reveal.
+
+### Measured Bluetooth readings in 3.2.18
+
+The verified `status` reply keeps `bleSession: 1` compatibility and adds four
+fields within the existing encrypted GATT value.
+
+| Key | Meaning |
+| --- | --- |
+| `m` | True when every numeric value in `v` comes from a healthy physical sensor. Simulated, disabled, failing, pending and nonfinite readings are null. TDS is also null when compensation used a fallback temperature. |
+| `w` | The board's Wi-Fi station has connected. Internet and cloud access require separate checks. |
+| `i` | Configured sample interval in milliseconds, from 2,000 to 60,000. |
+| `s` | Sample sequence for this boot. Before the first sample `s` is zero and `age` is null. |
+
+Require `m: true` for measured dashboard readings. Use the reported age plus
+time since receipt to detect stale readings. A new poll can carry the same
+sample. Never replace a missing measurement with zero. On oversized error
+frames the board can omit `s`, then `i`, to preserve the error code. If a
+numeric value still exceeds the frame budget it becomes null. The device
+keeps all eight positions and limits plaintext to 210 bytes before encryption.
+
+An authorized dashboard can issue `stop` when `w` changes from false to true.
+An existing Wi-Fi connection does not interrupt manual network changes.
+An explicit successful join still closes pairing.
 
 ## 5. Firmware efficiency changes and validation
 
