@@ -95,6 +95,7 @@ The calibration survives reboot. Calibrate again if the probe or its mount chang
 | Problem | What to do |
 | --- | --- |
 | Change Wi-Fi | Start pairing from Direct or release BOOT at steady blue. Select the existing board and verify device access before choosing a new network. |
+| Too many device access attempts | After five wrong entries, wait 30 seconds before trying the device access password again. This is separate from the Wi-Fi password. |
 | No networks appear | Check for a 2.4 GHz signal near the board, move it closer to the router and refresh. Hidden networks need their exact name. |
 | Wi-Fi works but ownership is pending | First pairing needs an internet connection to reach HyGrow. Try another network if the board cannot get online. |
 | Forgot the device access password | Hold BOOT for 30 seconds and release. Pair the board again with the setup password, then set a unique password in **Connection settings**. |

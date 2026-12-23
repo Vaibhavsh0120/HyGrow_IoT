@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.18**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.19**, telemetry schema: **1**, discovery protocol: **1**.
 
 [IoT overview](../README.md) · [Board setup](BOARD_SETUP.md) · [Cloud telemetry](#paired-cloud-telemetry)
 
@@ -70,7 +70,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.18",
+  "firmwareVersion": "3.2.19",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -111,7 +111,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.18",
+  "firmwareVersion": "3.2.19",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -336,6 +336,18 @@ keeps all eight positions and limits plaintext to 210 bytes before encryption.
 An authorized dashboard can issue `stop` when `w` changes from false to true.
 An existing Wi-Fi connection does not interrupt manual network changes.
 An explicit successful join still closes pairing.
+
+### Wi-Fi retries and device access in 3.2.19
+
+When both the selected network and password match the live saved connection,
+the board keeps that connection. Changed credentials require a fresh IP event
+on the selected network before the board saves them. The old network stays
+available for recovery if the attempt fails.
+
+Five consecutive wrong device access passwords trigger a 30-second cooldown.
+Bluetooth returns `state: "error"` and `code: "access_cooldown"`. Direct
+requests that require the password return HTTP 429 with `Retry-After: 30`.
+Wait before asking for another password. The counter resets on success.
 
 ## 5. Firmware efficiency changes and validation
 

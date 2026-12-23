@@ -17,6 +17,7 @@ def fragment(start, stop):
 FIXTURE = r'''
 #include "pairing_wifi.h"
 #include "pairing_session.h"
+#include <atomic>
 #include <string>
 #include <cassert>
 #include <cmath>
@@ -39,10 +40,20 @@ JoinState s_state = JoinState::Idle;
 struct Lock { Lock() {} };
 struct { void remove(const char *) {} } s_storage;
 constexpr int WL_CONNECTED = 3;
-struct { int link = 0; int status() { return link; } String SSID() { return ""; } } WiFi;
 String connected;
+struct {
+    int link = 0, disconnects = 0, attempts = 0;
+    bool autoReconnect = true, address = true;
+    int status() { return link; }
+    String SSID() { return connected; }
+    bool localIP() { return address; }
+    void disconnect(bool, bool) { ++disconnects; } // delayed status change, like the station event
+    void begin(const char *ssid, const char *) { ++attempts; connected = ssid; }
+    void setAutoReconnect(bool enabled) { autoReconnect = enabled; }
+} WiFi;
 void connect(const Credentials &record) { connected = record.ssid; }
-uint32_t millis() { return 1000; }
+uint32_t clockMs = 1000;
+uint32_t millis() { return clockMs; }
 uint64_t epochMs() { return 0; }
 bool pairingWindowOpen() { return s_windowStart != 0; }
 void openWindow() { s_windowStart = windowMarker; }
@@ -71,7 +82,8 @@ uint64_t uptime = 3800;
 TelemetrySnapshot telemetryRead() { return sample; }
 uint64_t telemetryUptimeMs() { return uptime; }
 ''' + TELEMETRY[TELEMETRY.index("uint8_t telemetrySensorStatus"):TELEMETRY.index("static void reading")] + r'''
-bool checkAccess(const String &value) { return value == "fixture"; }
+bool auth_check_password(const String &value) { return value == "fixture"; }
+''' + fragment("enum class WifiAttempt", "String newChallenge") + fragment("enum class DeviceAccess", "void status(") + r'''
 bool auth_store_password(const String &) { return true; }
 void auth_reset_session_and_lockout() {}
 void refreshChallenge() {}
@@ -123,8 +135,20 @@ int main() {
     s_current.lanKey[0] = 1;
     request(R"("ownershipEpoch":3,"adminPassword":"fixture")");
     assert(response["code"] == "invalid_claim");
+    clockMs = UINT32_MAX - 1000;
+    for (int i = 0; i < 4; ++i) {
+        request(R"("ownershipEpoch":4,"adminPassword":"wrong")");
+        assert(response["code"] == "admin_password" && !s_session.active());
+    }
     request(R"("ownershipEpoch":4,"adminPassword":"wrong")");
-    assert(response["code"] == "admin_password" && !s_session.active());
+    assert(response["code"] == "access_cooldown" && !s_session.active());
+    clockMs += 29999;
+    request(R"("ownershipEpoch":4,"adminPassword":"fixture")");
+    assert(response["code"] == "access_cooldown" && !s_session.active());
+    assert(accessHttpStatus(checkAccess("fixture")) == 429);
+    ++clockMs;
+    assert(accessHttpStatus(checkAccess("fixture")) == 200);
+    assert(accessHttpStatus(checkAccess("wrong")) == 403);
     request(R"("ownershipEpoch":4,"adminPassword":"fixture")");
     assert(response["state"] == "verified" && response["seq"] == 0 && response["challenge"] == s_challenge);
     request(R"("command":"rescan")", 1);
@@ -154,6 +178,39 @@ int main() {
         if (!response["next"].isNull()) assert(response["next"] == offset);
     } while (!response["next"].isNull());
     assert(offset == s_scanResults.size());
+    // Choosing the existing SSID and password through scan or saved Wi-Fi
+    // must keep the working station link, including on stop.
+    strcpy(s_current.password, "old-password");
+    WiFi.link = WL_CONNECTED;
+    connected = s_current.ssid;
+    request(R"("command":"join","ssid":"old-network","password":"old-password")", ++seq);
+    assert(response["state"] == "joining" && wifiAttemptReady(s_candidate));
+    assert(WiFi.attempts == 0 && WiFi.disconnects == 0 && failClaim(nullptr));
+    request(R"("command":"join","useSavedWifi":true)", ++seq);
+    assert(wifiAttemptReady(s_candidate) && !WiFi.attempts && !WiFi.disconnects && failClaim(nullptr));
+
+    // A different password on that same network must never inherit the
+    // previous IP address, even if the old status persists for seconds.
+    request(R"("command":"join","ssid":"old-network","password":"new-password")", ++seq);
+    assert(!wifiAttemptReady(s_candidate) && !WiFi.autoReconnect && WiFi.disconnects == 1 && !WiFi.attempts);
+    clockMs += 1000;
+    ++s_ipEvents; // delayed IP callback from the previous station
+    assert(!wifiAttemptReady(s_candidate));
+    WiFi.link = 0;
+    assert(!wifiAttemptReady(s_candidate) && WiFi.autoReconnect && WiFi.attempts == 1);
+    WiFi.link = WL_CONNECTED;
+    assert(!wifiAttemptReady(s_candidate));
+    ++s_ipEvents;
+    WiFi.address = false;
+    assert(!wifiAttemptReady(s_candidate));
+    WiFi.address = true;
+    connected = "different-network";
+    assert(!wifiAttemptReady(s_candidate));
+    connected = "old-network";
+    assert(wifiAttemptReady(s_candidate) && !strcmp(s_current.password, "old-password"));
+    assert(failClaim(nullptr));
+    WiFi.link = 0;
+    std::cout << "Access cooldown, identical-network reuse and fresh IP after switching credentials passed.\n";
     request(R"("command":"join","ssid":"new-network","password":"bad")", ++seq);
     assert(response["code"] == "invalid_wifi" && s_state == JoinState::Idle);
     request(R"("command":"join","ssid":"new-network","password":"incorrect")", ++seq);

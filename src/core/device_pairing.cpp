@@ -248,6 +248,53 @@ void connect(const Credentials &record)
     if (record.ssid[0]) WiFi.begin(record.ssid, record.password);
 }
 
+enum class WifiAttempt { Reuse, Leaving, Connecting };
+WifiAttempt s_attempt = WifiAttempt::Connecting;
+std::atomic<uint32_t> s_ipEvents {0};
+uint32_t s_ipBeforeAttempt = 0;
+
+bool onNetwork(const Credentials &record)
+{
+    return record.ssid[0] && WiFi.status() == WL_CONNECTED && WiFi.localIP() && WiFi.SSID() == record.ssid;
+}
+
+void startStation(const Credentials &candidate)
+{
+    s_disconnectReason = 0;
+    s_ipBeforeAttempt = s_ipEvents.load();
+    s_attempt = WifiAttempt::Connecting;
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(candidate.ssid, candidate.password);
+}
+
+void startWifiAttempt(const Credentials &prior, const Credentials &candidate)
+{
+    // Selecting the current network in the scan is equivalent to "Keep
+    // saved Wi-Fi" only when the complete credentials match.
+    if (prior.ownershipEpoch && !strcmp(prior.ssid, candidate.ssid) &&
+        !strcmp(prior.password, candidate.password) && onNetwork(prior))
+    {
+        s_attempt = WifiAttempt::Reuse;
+        return;
+    }
+    // WiFi.disconnect() returns before the station event clears the old
+    // IP. Never start an identical-SSID password change on that stale link.
+    s_attempt = WifiAttempt::Leaving;
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+    if (WiFi.status() != WL_CONNECTED) startStation(candidate);
+}
+
+bool wifiAttemptReady(const Credentials &candidate)
+{
+    if (s_attempt == WifiAttempt::Leaving)
+    {
+        if (WiFi.status() != WL_CONNECTED) startStation(candidate);
+        return false;
+    }
+    return (s_attempt == WifiAttempt::Reuse || s_ipEvents.load() != s_ipBeforeAttempt) && onNetwork(candidate);
+}
+
 String newChallenge()
 {
     uint8_t bytes[16];
@@ -255,21 +302,29 @@ String newChallenge()
     return pairingCrypto::encode(bytes, sizeof(bytes));
 }
 
-bool checkAccess(const String &supplied)
+enum class DeviceAccess { Granted, Incorrect, Cooldown };
+
+DeviceAccess checkAccess(const String &supplied)
 {
     // Shared across authenticated LAN requests and BLE reconnects.
     static uint8_t failures = 0;
     static uint32_t lastFailure = 0;
     Lock lock;
-    if (failures >= 5 && millis() - lastFailure < 30000) return false;
+    const uint32_t now = millis();
+    if (failures >= 5 && now - lastFailure < 30000) return DeviceAccess::Cooldown;
     if (supplied.length() <= doctorPasswordMax && auth_check_password(supplied))
     {
         failures = 0;
-        return true;
+        return DeviceAccess::Granted;
     }
+    lastFailure = now;
     if (failures < 5) ++failures;
-    lastFailure = millis();
-    return false;
+    return failures >= 5 ? DeviceAccess::Cooldown : DeviceAccess::Incorrect;
+}
+
+int accessHttpStatus(DeviceAccess result)
+{
+    return result == DeviceAccess::Granted ? 200 : result == DeviceAccess::Cooldown ? 429 : 403;
 }
 
 void status(const char *state, const char *code = nullptr)
@@ -637,7 +692,7 @@ void beginJoin(const JsonDocument &wifi, const Credentials &prior, Credentials &
     s_disconnectReason = 0;
     replyState("joining");
     ledSetPairingStatus(PairingLedStatus::Joining);
-    if (!useSavedWifi || WiFi.status() != WL_CONNECTED || WiFi.SSID() != prior.ssid) connect(candidate);
+    startWifiAttempt(prior, candidate);
 }
 
 bool failClaim(const char *reason);
@@ -768,7 +823,9 @@ void processFrame(const String &frame)
           strcmp(wifi["action"] | "", action) != 0 || !wifi["ownershipEpoch"].is<uint32_t>() ||
           wifi["ownershipEpoch"].as<uint32_t>() != prior.ownershipEpoch)))
         return status("error", "invalid_claim");
-    if (!checkAccess(wifi["adminPassword"] | "")) return status("error", "admin_password");
+    const auto access = checkAccess(wifi["adminPassword"] | "");
+    if (access != DeviceAccess::Granted)
+        return status("error", access == DeviceAccess::Cooldown ? "access_cooldown" : "admin_password");
 
     if (verify)
     {
@@ -819,7 +876,8 @@ bool failClaim(const char *reason)
         ledSetPairingStatus(PairingLedStatus::Retry);
     }
     s_restoringClaim = false;
-    connect(prior);
+    WiFi.setAutoReconnect(true);
+    if (s_attempt != WifiAttempt::Reuse || !onNetwork(prior)) connect(prior);
     return true;
 }
 
@@ -1010,6 +1068,7 @@ void sendOwnedStatus(AsyncWebServerRequest *request, int code, const String &ori
 {
     auto *response = request->beginResponse(code, "application/json", body);
     response->addHeader("Cache-Control", "no-store");
+    if (code == 429) response->addHeader("Retry-After", "30");
     response->addHeader("Vary", "Origin");
     if (origin.length()) response->addHeader("Access-Control-Allow-Origin", origin);
     request->send(response);
@@ -1061,9 +1120,10 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
         JsonDocument command;
         if (!pairingCrypto::decrypt(owner.lanKey, value["pairingAccess"], 640, command) ||
             command["nonce"].as<String>() != nonce ||
-            (command["action"] != "start_pairing" && command["action"] != "stop_pairing") ||
-            !checkAccess(command["adminPassword"] | ""))
+            (command["action"] != "start_pairing" && command["action"] != "stop_pairing"))
             return sendOwnedStatus(request, 403, origin);
+        const int access = accessHttpStatus(checkAccess(command["adminPassword"] | ""));
+        if (access != 200) return sendOwnedStatus(request, access, origin);
         requested = command["action"] == "start_pairing" ? WindowRequest::Open : WindowRequest::Close;
         challenge = command["challenge"].as<String>();
     }
@@ -1108,12 +1168,8 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
             sendOwnedStatus(request, 403, origin);
             return;
         }
-        const String supplied = authorization["adminPassword"] | "";
-        if (!checkAccess(supplied))
-        {
-            sendOwnedStatus(request, 403, origin);
-            return;
-        }
+        const int access = accessHttpStatus(checkAccess(authorization["adminPassword"] | ""));
+        if (access != 200) return sendOwnedStatus(request, access, origin);
         {
             Lock lock;
             if (s_resetRequested || s_current.ownershipEpoch != owner.ownershipEpoch ||
@@ -1189,6 +1245,9 @@ void pairingInit(AsyncWebServer &server)
         const auto reason = info.wifi_sta_disconnected.reason;
         if (reason != WIFI_REASON_ASSOC_LEAVE) s_disconnectReason = reason;
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
+        ++s_ipEvents;
+    }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
     if (s_current.ownershipEpoch)
         strlcpy(currentConfig.wifi_ssid, s_current.ssid, sizeof(currentConfig.wifi_ssid));
     if (!s_current.ownershipEpoch) s_cloudError = "Pair this board in the HyGrow app to start uploading.";
@@ -1202,7 +1261,7 @@ void pairingInit(AsyncWebServer &server)
         s_restoringClaim = true;
         s_state = JoinState::Joining;
         s_connectStarted = millis();
-        connect(s_candidate);
+        startWifiAttempt(s_current, s_candidate);
     }
     else if (s_current.ownershipEpoch)
         connect(s_current);
@@ -1403,9 +1462,7 @@ void pairingNetworkLoop()
     }
     if (job == JoinState::Joining)
     {
-        // Allow the disconnect event to clear a previous connection with
-        // the same SSID before accepting the new password as successful.
-        if (online && ip && now - s_connectStarted >= 500 && WiFi.SSID() == candidate.ssid)
+        if (wifiAttemptReady(candidate))
         {
             bool saved;
             const bool recoveringWifi = s_recoveringWifi;
