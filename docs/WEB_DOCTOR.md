@@ -37,16 +37,25 @@ reconnect attempts if the board remains offline. You can close the connecting
 screen to inspect the offline dashboard; device actions still need a live
 connection.
 
-**Bluetooth pairing and network recovery.** Hold BOOT for 3 seconds and
-release it to turn pairing mode on or off. The onboard status light blinks
-green while pairing is open. The window closes automatically after 5 minutes.
-An enrolled board also opens a recovery window after losing Wi-Fi. Select it
-in HyGrow and choose **Keep saved Wi-Fi** or **Connect to a new Wi-Fi network**.
-Enter the device access password. Change that password in the board’s
-**Connection settings** while near it, using Bluetooth. Keeping saved Wi-Fi
-requires firmware 3.2.11 or later.
+**Bluetooth pairing and network recovery.** If green is blinking, pairing is
+already open. Otherwise hold BOOT through the amber flashes and **release as
+soon as the light turns steady blue at 3 seconds**. The same gesture closes
+pairing. A paired board opens recovery automatically after 15 seconds without
+Wi-Fi. On firmware 3.2.17 you can also start or stop pairing from the app
+over Direct. The pairing window times out after 5 minutes of inactivity.
 
-Hold BOOT for 30 seconds and release it to clear Wi-Fi, cloud credentials,
+In **Manage devices**, verify the device access password and choose a network
+the board can see. Its bars show the signal at the board. During setup,
+HyGrow reads the latest sample and can identify the board, scan again or
+stop pairing over Bluetooth. The previous saved network stays in place if
+the new one fails. On success the board closes pairing and uses Wi-Fi.
+Change the device access password in **Connection settings** over Bluetooth.
+Revealing a saved Wi-Fi password requires a window opened with BOOT. If
+pairing was opened by the app, stop it first, then use BOOT.
+
+**Ownership reset erases access.** Red flashes after 15 seconds warn that a
+reset is approaching. Hold BOOT for 30 seconds until solid red and release
+it only if you intend to clear Wi-Fi, cloud credentials,
 and on-board ownership, restore the Web Doctor password to `hygrowadmin`,
 and start a fresh pairing window.
 The device UID, pins and calibration are preserved. The next successful
@@ -85,7 +94,9 @@ The calibration survives reboot. Calibrate again if the probe or its mount chang
 
 | Problem | What to do |
 | --- | --- |
-| Change Wi-Fi | Hold BOOT for 3 seconds and release. In HyGrow, select the board, choose a new network, and enter the device access password. |
+| Change Wi-Fi | Start pairing from Direct or release BOOT at steady blue. Select the existing board and verify device access before choosing a new network. |
+| No networks appear | Check for a 2.4 GHz signal near the board, move it closer to the router and refresh. Hidden networks need their exact name. |
+| Wi-Fi works but ownership is pending | First pairing needs an internet connection to reach HyGrow. Try another network if the board cannot get online. |
 | Forgot the device access password | Hold BOOT for 30 seconds and release. Pair the board again with the setup password, then set a unique password in **Connection settings**. |
 | Need a full factory reset | Use **Factory Reset** in the Web Doctor and type `RESET`. This also erases saved pins and calibration. |
 | Sensor disabled after boot | Check wiring. Then use that sensor's **Reset** action in Settings or enable it and save. The firmware can disable a sensor after five failed startup attempts. |
@@ -93,6 +104,21 @@ The calibration survives reboot. Calibrate again if the probe or its mount chang
 | Filesystem mount failed | Reflash the LittleFS image. The onboard LED shows solid magenta at boot for this problem. |
 
 ### Onboard LED signals
+
+During setup on firmware 3.2.17, pairing signals take priority over sensor
+warnings. Firmware update and filesystem failure signals have higher priority.
+
+| During setup | Meaning |
+| --- | --- |
+| Amber flashes while holding BOOT | Continue holding until steady blue. |
+| Steady blue while holding BOOT | Release now to start or stop pairing. |
+| Green blinking | Ready for Bluetooth. |
+| Steady cyan | Bluetooth access verified. |
+| Rapid blue blinking | Connecting to Wi-Fi or confirming first ownership. |
+| Two amber flashes repeating | The connection failed. Retry from the app. |
+| Steady green for 3 seconds | Connected and pairing closed. |
+
+During normal operation the light shows sensor health.
 
 | LED | Meaning |
 | --- | --- |

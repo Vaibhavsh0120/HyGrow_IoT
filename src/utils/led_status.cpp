@@ -11,6 +11,7 @@ static uint32_t displayedColor = 0;
 static uint32_t pairingColor = 0;
 static uint32_t pairingStartedAt = 0;
 static bool pairingActive = false;
+static PairingLedStatus pairingStatus = PairingLedStatus::Ready;
 static uint8_t activeSignals = 0;
 static bool filesystemHalted = false;
 static FirmwareLedStatus firmwareStatus = FirmwareLedStatus::Idle;
@@ -102,12 +103,41 @@ void ledStatusOff() {
     ledSetSolid(0, 0, 0);
 }
 
-void ledUpdatePairing(bool open, uint32_t now) {
+void ledSetPairingStatus(PairingLedStatus status) {
+    ledLock();
+    if (pairingStatus != status) {
+        pairingStatus = status;
+        pairingStartedAt = millis();
+    }
+    ledUnlock();
+}
+
+void ledUpdatePairing(bool open, uint32_t now, BootHold hold) {
     ledLock();
     if (open && !pairingActive) pairingStartedAt = now;
-    pairingActive = open;
-    const bool lit = open && (now - pairingStartedAt) % 1000 < 500;
-    pairingColor = lit ? pixel.Color(0, 255, 0) : 0;
+    const uint32_t elapsed = now - pairingStartedAt;
+    if (pairingStatus == PairingLedStatus::Paired && elapsed >= 3000)
+        pairingStatus = PairingLedStatus::Ready;
+    pairingActive = open || hold != BootHold::None || pairingStatus == PairingLedStatus::Paired;
+    const uint32_t pulse = elapsed % 1200;
+    switch (hold) {
+        case BootHold::Holding: pairingColor = now % 400 < 200 ? pixel.Color(255, 160, 0) : 0; break;
+        case BootHold::Release: pairingColor = pixel.Color(0, 0, 255); break;
+        case BootHold::Warning: pairingColor = now % 300 < 150 ? pixel.Color(255, 0, 0) : 0; break;
+        case BootHold::Reset: pairingColor = pixel.Color(255, 0, 0); break;
+        case BootHold::None:
+            switch (pairingStatus) {
+                case PairingLedStatus::Ready:
+                    pairingColor = elapsed % 1000 < 500 ? pixel.Color(0, 255, 0) : 0; break;
+                case PairingLedStatus::Verified: pairingColor = pixel.Color(0, 255, 255); break;
+                case PairingLedStatus::Joining:
+                    pairingColor = elapsed % 300 < 150 ? pixel.Color(0, 0, 255) : 0; break;
+                case PairingLedStatus::Retry:
+                    pairingColor = pulse < 150 || (pulse >= 300 && pulse < 450) ? pixel.Color(255, 160, 0) : 0; break;
+                case PairingLedStatus::Paired: pairingColor = pixel.Color(0, 255, 0); break;
+            }
+            break;
+    }
     showStatusLocked();
     ledUnlock();
 }

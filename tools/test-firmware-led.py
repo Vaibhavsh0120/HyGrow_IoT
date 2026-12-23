@@ -54,6 +54,36 @@ int main() {
     ledSetSolid(255, 160, 0);
     assert(visible == amber);
 
+    ledUpdatePairing(false, clockMs, BootHold::Release);
+    assert(visible == blue);
+    ledUpdatePairing(false, clockMs, BootHold::Warning);
+    assert(visible == red);
+    ledUpdatePairing(false, clockMs, BootHold::Reset);
+    assert(visible == red);
+    refreshAfter(100, true);
+    ledSetPairingStatus(PairingLedStatus::Verified);
+    refreshAfter(600, true);
+    assert(visible == cyan);
+    ledSetPairingStatus(PairingLedStatus::Joining);
+    refreshAfter(0, true);
+    assert(visible == blue);
+    refreshAfter(150, true);
+    assert(visible == 0);
+    ledSetPairingStatus(PairingLedStatus::Retry);
+    refreshAfter(0, true);
+    assert(visible == amber);
+    refreshAfter(150, true);
+    assert(visible == 0);
+    refreshAfter(150, true);
+    assert(visible == amber);
+    refreshAfter(150, true);
+    assert(visible == 0);
+    ledSetPairingStatus(PairingLedStatus::Paired);
+    refreshAfter(2999);
+    assert(visible == green);
+    refreshAfter(1);
+    assert(visible == amber);
+
     ledSetFirmwareStatus(FirmwareLedStatus::Downloading);
     assert(visible == cyan);
     refreshAfter(300, true);

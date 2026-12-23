@@ -3,6 +3,7 @@
 #include "firmware_update.h"
 #include "pairing_crypto.h"
 #include "pairing_outbox.h"
+#include "pairing_session.h"
 #include "pairing_wifi.h"
 #include "state.h"
 #include "task_network_internal.h"
@@ -17,6 +18,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <atomic>
+#include <cmath>
 #include <esp_wifi.h>
 #include <mdns.h>
 #include <sys/time.h>
@@ -45,7 +47,7 @@ constexpr uint32_t windowClockMask = windowMarker - 1;
 constexpr uint32_t joinTimeoutMs = 25000;
 constexpr uint32_t claimRetryMs = 2000;
 constexpr uint32_t claimTimeoutMs = 120000;
-constexpr size_t maxFrame = 2500;
+constexpr size_t maxFrame = 3200;
 
 struct Credentials {
     uint32_t magic = recordMagic;
@@ -67,6 +69,36 @@ struct CloudAccessToken {
 };
 
 enum class JoinState { Idle, Joining, Pending, Completing };
+enum class ClaimResult { None, Paired, Rejected };
+enum class WindowRequest { None, Open, Close };
+
+// Accessed only by the network task. Disconnecting changes s_challenge,
+// invalidating all commands even if the BLE connection ID is reused.
+struct Session {
+    String challenge;
+    uint8_t key[32]{};
+    uint32_t seq = 0;
+    uint32_t verifiedAt = 0;
+    uint64_t expiresAt = 0;
+    Credentials identity;
+    const char *error = nullptr;
+    bool active() const { return challenge.length() != 0; }
+};
+Session s_session;
+std::vector<pairingSession::Network> s_scanResults;
+enum class ScanState { Idle, Running, Ready, Failed };
+ScanState s_scan = ScanState::Idle;
+uint32_t s_scanStarted = 0;
+uint32_t s_scanAttemptAt = 0;
+bool s_scanPending = false;
+std::atomic<ClaimResult> s_claimResult {ClaimResult::None};
+std::atomic<WindowRequest> s_lanWindow {WindowRequest::None};
+std::atomic_bool s_physicalWindow {false};
+String s_lanChallenge;
+uint32_t s_lanChallengeIssued = 0;
+uint32_t s_closedAt = 0;
+uint32_t s_pendingSince = 0;
+std::atomic_uint s_disconnectReason {0};
 
 Preferences s_storage;
 SemaphoreHandle_t s_lock;
@@ -89,7 +121,7 @@ uint32_t s_connectStarted = 0;
 uint32_t s_retryAt = 0;
 uint64_t s_expiresAt = 0;
 bool s_clockStarted = false;
-std::atomic_bool s_toggleRequested {false};
+std::atomic<WindowRequest> s_buttonWindow {WindowRequest::None};
 std::atomic_bool s_resetRequested {false};
 std::atomic<int32_t> s_pairingConnection {-1};
 std::atomic<const char *> s_cloudError {"Waiting for a successful cloud upload."};
@@ -103,14 +135,16 @@ bool s_advertisingNow = false;
 // Reserve the high bit for the open marker, leaving a wrap-safe clock in the low bits.
 std::atomic<uint32_t> s_windowStart {0};
 bool s_openedRecovery = false;
+bool s_autoWindow = false;
 bool s_recoveringWifi = false;
+bool s_restoringClaim = false;
 uint32_t s_lostAt = 0;
-uint32_t s_lastScan = 0;
 IPAddress s_mdnsAddress;
 String s_label;
 String s_challenge;
 String s_input;
 String s_frame;
+String s_encryptedReply;
 CloudAccessToken s_token;
 TelemetryClockAnchor s_clockAnchor;
 
@@ -214,6 +248,30 @@ void connect(const Credentials &record)
     if (record.ssid[0]) WiFi.begin(record.ssid, record.password);
 }
 
+String newChallenge()
+{
+    uint8_t bytes[16];
+    esp_fill_random(bytes, sizeof(bytes));
+    return pairingCrypto::encode(bytes, sizeof(bytes));
+}
+
+bool checkAccess(const String &supplied)
+{
+    // Shared across authenticated LAN requests and BLE reconnects.
+    static uint8_t failures = 0;
+    static uint32_t lastFailure = 0;
+    Lock lock;
+    if (failures >= 5 && millis() - lastFailure < 30000) return false;
+    if (supplied.length() <= doctorPasswordMax && auth_check_password(supplied))
+    {
+        failures = 0;
+        return true;
+    }
+    if (failures < 5) ++failures;
+    lastFailure = millis();
+    return false;
+}
+
 void status(const char *state, const char *code = nullptr)
 {
     if (!s_reply) return;
@@ -229,15 +287,14 @@ void status(const char *state, const char *code = nullptr)
 
 void refreshChallenge()
 {
-    uint8_t bytes[16];
-    esp_fill_random(bytes, sizeof(bytes));
     uint32_t counter, ownershipEpoch;
     bool hasSavedWifi;
-    String challenge = pairingCrypto::encode(bytes, sizeof(bytes));
+    String challenge = newChallenge();
     {
         Lock lock;
         s_input = "";
         s_frame = "";
+        s_encryptedReply = "";
         s_challenge = challenge;
         counter = s_current.resetCounter;
         ownershipEpoch = s_current.ownershipEpoch;
@@ -249,6 +306,7 @@ void refreshChallenge()
     doc["resetCounter"] = counter;
     doc["ownershipEpoch"] = ownershipEpoch;
     doc["hasSavedWifi"] = hasSavedWifi;
+    doc["bleSession"] = 1;
     doc["challenge"] = challenge;
     doc["proof"] = pairingCrypto::sign(s_bootstrap, input);
     String json;
@@ -288,7 +346,7 @@ class WriteCallbacks : public BLECharacteristicCallbacks {
         if (bytes.empty()) return;
         Lock lock;
         if (s_pairingConnection != params->write.conn_id || !pairingWindowOpen() ||
-            s_frame.length() || s_state != JoinState::Idle) return;
+            s_frame.length()) return;
         for (size_t i = 0; i < bytes.size(); ++i)
         {
             if (bytes[i] == '\0' || s_input.length() >= maxFrame)
@@ -307,7 +365,20 @@ class WriteCallbacks : public BLECharacteristicCallbacks {
     }
 };
 
+class ReplyCallbacks : public BLECharacteristicCallbacks {
+    void onRead(BLECharacteristic *value, esp_ble_gatts_cb_param_t *params) override
+    {
+        // Arduino invokes this only on the initial read, not on subsequent
+        // ATT blob reads. Pin that response until the entire read finishes,
+        // even if Wi-Fi changes state between two chunks on a small MTU.
+        Lock lock;
+        if (s_pairingConnection == params->read.conn_id && s_encryptedReply.length())
+            value->setValue(std::string(s_encryptedReply.c_str()));
+    }
+};
+
 ServerCallbacks s_serverCallbacks;
+ReplyCallbacks s_replyCallbacks;
 WriteCallbacks s_writeCallbacks;
 
 void initBluetooth()
@@ -322,6 +393,7 @@ void initBluetooth()
     auto *write = service->createCharacteristic(writeUuid, BLECharacteristic::PROPERTY_WRITE);
     write->setCallbacks(&s_writeCallbacks);
     s_reply = service->createCharacteristic(replyUuid, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+    s_reply->setCallbacks(&s_replyCallbacks);
     s_reply->addDescriptor(new BLE2902());
     s_networks = service->createCharacteristic(networksUuid, BLECharacteristic::PROPERTY_READ);
     s_networks->setValue(std::string("[]"));
@@ -348,48 +420,258 @@ void disconnectPairingClient()
     if (connection >= 0) s_server->disconnect(static_cast<uint16_t>(connection));
 }
 
-void openWindow(JoinState job = JoinState::Idle)
+void stopScan()
+{
+    if (s_scan == ScanState::Running && WiFi.scanComplete() == WIFI_SCAN_RUNNING) esp_wifi_scan_stop();
+    WiFi.scanDelete();
+    WiFi.setAutoReconnect(true);
+    s_scan = ScanState::Idle;
+    s_scanPending = false;
+    s_scanResults.clear();
+}
+
+void clearSession()
+{
+    const bool resume = s_scan == ScanState::Running && WiFi.status() != WL_CONNECTED;
+    stopScan();
+    s_session = Session{};
+    if (resume && s_current.ssid[0]) connect(s_current);
+    ledSetPairingStatus(PairingLedStatus::Ready);
+}
+
+void openWindow(bool physical = false)
 {
     initBluetooth();
-    if (job == JoinState::Idle) disconnectPairingClient();
+    if (!pairingWindowOpen())
+    {
+        disconnectPairingClient();
+        clearSession();
+        s_physicalWindow = physical;
+    }
+    else if (physical) s_physicalWindow = true;
     s_windowStart = millis() | windowMarker;
 }
 
-void closeWindow()
+void closeWindow(bool allowFinalRead = false)
 {
-    // Stop discovery and writes. A connected app may still be reading its result.
     s_windowStart = 0;
+    s_autoWindow = false;
+    s_physicalWindow = false;
+    s_closedAt = millis();
+    clearSession();
+    if (!allowFinalRead) disconnectPairingClient();
+}
+
+void startScan()
+{
+    if (s_scan == ScanState::Running) return;
+    s_scanResults.clear();
+    // A saved but absent AP can otherwise cause endless reconnect attempts
+    // which preempt every channel scan on the station radio.
+    WiFi.setAutoReconnect(false);
+    if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);
+    s_scanStarted = millis();
+    s_scanAttemptAt = s_scanStarted;
+    s_scanPending = true;
+    s_scan = ScanState::Running;
 }
 
 void updateWifiScan(uint32_t now)
 {
-    if (!s_networks) return;
-    const auto count = WiFi.scanComplete();
-    if (count < 0)
+    if (s_scan != ScanState::Running) return;
+    if (s_scanPending)
     {
-        if (count != WIFI_SCAN_RUNNING && (!s_lastScan || now - s_lastScan >= 25000))
+        // Station disconnection is asynchronous. Wait for it to settle
+        // and retry transient busy errors without blocking BLE traffic.
+        if (now - s_scanAttemptAt < 250) return;
+        s_scanAttemptAt = now;
+        if (WiFi.scanNetworks(true, false) == WIFI_SCAN_RUNNING)
         {
-            s_lastScan = now;
-            WiFi.scanNetworks(true, false);
+            s_scanPending = false;
+            return;
         }
+        if (now - s_scanStarted < 2000) return;
+    }
+    const auto count = WiFi.scanComplete();
+    if (count == WIFI_SCAN_RUNNING && now - s_scanStarted < 10000) return;
+    if (count == WIFI_SCAN_RUNNING) esp_wifi_scan_stop();
+    // The Arduino WiFiScan index is an 8-bit value. Keep the strongest
+    // protected AP per name, and serve the whole snapshot across pages.
+    for (int i = 0; i < count && i <= UINT8_MAX; ++i)
+        pairingSession::addNetwork(s_scanResults, WiFi.SSID(i).c_str(), WiFi.RSSI(i),
+                                   WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+    std::sort(s_scanResults.begin(), s_scanResults.end(),
+              [](const pairingSession::Network &a, const pairingSession::Network &b) { return a.rssi > b.rssi; });
+    WiFi.scanDelete();
+    WiFi.setAutoReconnect(true);
+    s_scan = count < 0 ? ScanState::Failed : ScanState::Ready;
+    if (WiFi.status() != WL_CONNECTED && s_current.ssid[0]) connect(s_current);
+}
+
+String jsonString(const JsonDocument &doc);
+
+void sendSession(JsonDocument &response)
+{
+    JsonDocument encrypted;
+    if (response.overflowed() || measureJson(response) > pairingSession::maxPayload ||
+        !pairingCrypto::encrypt(s_session.key, jsonString(response), encrypted.to<JsonObject>()) || encrypted.overflowed())
+    {
+        status("error", "invalid_request");
         return;
     }
-    JsonDocument doc;
-    JsonArray networks = doc.to<JsonArray>();
-    for (int i = 0; i < count && networks.size() < 10; ++i)
+    Lock lock;
+    if (s_challenge == s_session.challenge && s_pairingConnection >= 0) s_encryptedReply = jsonString(encrypted);
+}
+
+void sessionHeader(JsonDocument &response, const char *state, const char *code = nullptr)
+{
+    response["challenge"] = s_session.challenge;
+    response["seq"] = s_session.seq;
+    response["state"] = state;
+    if (code) response["code"] = code;
+}
+
+void replyState(const char *state, const char *code = nullptr)
+{
+    if (!s_session.active()) { status(state, code); return; }
+    JsonDocument response;
+    sessionHeader(response, state, code);
+    sendSession(response);
+}
+
+void finishPairing()
+{
+    replyState("paired");
+    closeWindow(true);
+    ledSetPairingStatus(PairingLedStatus::Paired);
+}
+
+void sessionStatus(JoinState job)
+{
+    JsonDocument response;
+    const auto &session = s_session;
+    sessionHeader(response, job == JoinState::Joining ? "joining" : job != JoinState::Idle ? "pending" :
+                            session.error ? "error" : "verified", session.error);
+    const auto snapshot = telemetryRead();
+    if (snapshot.sampleSequence) response["age"] = telemetryUptimeMs() - snapshot.sampledUptimeMs;
+    else response["age"] = nullptr;
+    JsonArray readings = response["v"].to<JsonArray>();
+    const auto add = [&](SensorID id, float value) {
+        if (telemetrySensorStatus(snapshot, id) != 1 || !std::isfinite(value))
+            readings.add(nullptr);
+        else
+            readings.add(std::round(double(value) * 100.0) / 100.0);
+    };
+    const auto &s = snapshot.sensors;
+    add(S_DHT, s.temp_c);
+    add(S_DHT, s.humidity);
+    add(S_WTEMP, s.water_temp_c);
+    add(S_TDS, s.tds_ppm);
+    add(S_LIGHT, s.lux);
+    add(S_PH, s.ph_val);
+    add(S_WL, s.wl_percent);
+    add(S_DHT, s.vpd_kpa);
+    sendSession(response);
+}
+
+void beginJoin(const JsonDocument &wifi, const Credentials &prior, Credentials &candidate,
+               const String &challenge, uint64_t until)
+{
+    const auto choice = pairingWifiChoice(wifi.as<JsonObjectConst>(), prior.ownershipEpoch && prior.ssid[0]);
+    if (choice == PairingWifiChoice::Invalid || choice == PairingWifiChoice::NoSavedNetwork)
     {
-        const String ssid = WiFi.SSID(i);
-        if (!ssid.length()) continue;
-        bool seen = false;
-        for (JsonVariantConst candidate : networks)
-            if (candidate.as<String>() == ssid) { seen = true; break; }
-        if (!seen) networks.add(ssid);
-        if (measureJson(doc) > 475) { networks.remove(networks.size() - 1); break; }
+        replyState("error", choice == PairingWifiChoice::Invalid ? "invalid_wifi" : "saved_wifi_unavailable");
+        return;
     }
-    String encoded;
-    serializeJson(doc, encoded);
-    s_networks->setValue(std::string(encoded.c_str()));
-    WiFi.scanDelete();
+    const bool useSavedWifi = choice == PairingWifiChoice::SavedNetwork;
+    if (useSavedWifi)
+    {
+        memcpy(candidate.ssid, prior.ssid, sizeof(candidate.ssid));
+        memcpy(candidate.password, prior.password, sizeof(candidate.password));
+    }
+    else if (!copyValue(wifi["ssid"], candidate.ssid, sizeof(candidate.ssid)) ||
+        !copyValue(wifi["password"], candidate.password, sizeof(candidate.password), true) ||
+        (candidate.password[0] && strlen(candidate.password) < 8))
+    {
+        replyState("error", "invalid_wifi");
+        return;
+    }
+    {
+        Lock lock;
+        if (s_challenge != challenge || s_state != JoinState::Idle || !pairingWindowOpen() || s_resetRequested ||
+            s_current.resetCounter != prior.resetCounter || s_current.ownershipEpoch != prior.ownershipEpoch) return;
+        s_candidate = candidate;
+        s_state = JoinState::Joining;
+        s_recoveringWifi = !until;
+        s_expiresAt = until;
+        s_connectStarted = millis();
+    }
+    stopScan();
+    s_session.error = nullptr;
+    s_disconnectReason = 0;
+    replyState("joining");
+    ledSetPairingStatus(PairingLedStatus::Joining);
+    if (!useSavedWifi || WiFi.status() != WL_CONNECTED || WiFi.SSID() != prior.ssid) connect(candidate);
+}
+
+bool failClaim(const char *reason);
+
+void sessionCommand(JsonObjectConst envelope, const String &challenge, const Credentials &prior, JoinState job)
+{
+    JsonDocument request;
+    if (!s_session.active() || challenge != s_session.challenge ||
+        !pairingCrypto::decrypt(s_session.key, envelope, 640, request) ||
+        !pairingSession::accept(request.as<JsonObjectConst>(), challenge.c_str(), s_session.seq))
+    {
+        status("error", "invalid_request");
+        return;
+    }
+    s_session.seq = request["seq"].as<uint32_t>();
+    const JsonVariantConst command = request["command"];
+    if (s_session.expiresAt && job == JoinState::Idle &&
+        (epochMs() >= s_session.expiresAt || millis() - s_session.verifiedAt >= 600000))
+    {
+        replyState("error", "claim_expired");
+        closeWindow(true);
+        return;
+    }
+    s_windowStart = millis() | windowMarker; // Only authenticated activity extends the idle timer.
+    if (command == "status") return sessionStatus(job);
+    if (command == "identify")
+    {
+        ledBlink(0, 180, 255, 2, 100, 100);
+        return replyState(job == JoinState::Idle ? "verified" : job == JoinState::Joining ? "joining" : "pending");
+    }
+    if (command == "stop")
+    {
+        if (job != JoinState::Idle && !failClaim(nullptr)) return replyState("error", "busy");
+        replyState("stopped");
+        s_openedRecovery = true;
+        closeWindow(true);
+        return;
+    }
+    if (job != JoinState::Idle) return replyState("error", "busy");
+    if (command == "join")
+    {
+        Credentials candidate = s_session.identity;
+        return beginJoin(request, prior, candidate, challenge, s_session.expiresAt);
+    }
+    if (command == "networks" || command == "rescan")
+    {
+        if (command == "rescan" || s_scan == ScanState::Idle)
+        {
+            s_session.error = nullptr;
+            ledSetPairingStatus(PairingLedStatus::Verified);
+            startScan();
+        }
+        if (s_scan == ScanState::Failed) return replyState("error", "scan_failed");
+        JsonDocument response;
+        sessionHeader(response, "verified");
+        response["scanning"] = s_scan == ScanState::Running;
+        pairingSession::writePage(response, s_scanResults, request["offset"] | 0U);
+        return sendSession(response);
+    }
+    replyState("error", "invalid_request");
 }
 
 void processFrame(const String &frame)
@@ -407,144 +689,112 @@ void processFrame(const String &frame)
     }
     Credentials prior;
     String challenge;
+    JoinState job;
     {
         Lock lock;
         prior = s_current;
         challenge = s_challenge;
+        job = s_state;
     }
+    if (!challenge.length() || s_resetRequested) return;
+    if (incoming["action"] == "session")
+        return sessionCommand(incoming["wifi"], challenge, prior, job);
+    if (job != JoinState::Idle || s_session.active()) return status("error", "busy");
+
     Credentials candidate;
     uint8_t pairingKey[32]{};
     const auto action = incoming["action"] | "";
-    const bool recover = strcmp(action, "recover_wifi") == 0;
+    const bool verify = strcmp(action, "verify") == 0;
+    const bool recover = strcmp(action, "recover_wifi") == 0 || (verify && incoming["sealed"].isNull());
     const bool changeAdmin = strcmp(action, "change_admin") == 0;
+    uint64_t until = 0;
     if (recover || changeAdmin)
     {
-        if (!prior.ownershipEpoch || !challenge.length() ||
-            !pairingCrypto::decrypt(prior.lanKey, incoming["wifi"], 640, wifi) ||
-            wifi["challenge"].as<String>() != challenge || strcmp(wifi["action"] | "", action) != 0 ||
-            wifi["ownershipEpoch"].as<uint32_t>() != prior.ownershipEpoch)
-        {
-            status("error", "invalid_claim");
-            return;
-        }
-        const String supplied = wifi["adminPassword"] | "";
-        if (supplied.length() > doctorPasswordMax || !auth_check_password(supplied))
-        {
-            status("error", "admin_password");
-            return;
-        }
-        if (changeAdmin)
-        {
-            const String replacement = wifi["newAdminPassword"] | "";
-            if (replacement.length() < 8 || replacement.length() > doctorPasswordMax)
-            {
-                status("error", "admin_new_password");
-                return;
-            }
-            if (!auth_store_password(replacement))
-            {
-                status("error", "storage");
-                return;
-            }
-            auth_reset_session_and_lockout();
-            refreshChallenge();
-            status("paired");
-            return;
-        }
+        if (!prior.ownershipEpoch) return status("error", "invalid_claim");
+        memcpy(pairingKey, prior.lanKey, sizeof(pairingKey));
         candidate = prior;
     }
     else
     {
-    if (!challenge.length() || !pairingCrypto::decrypt(s_bootstrap, incoming["sealed"], 780, claim) ||
-        claim["deviceId"] != s_deviceId || claim["challenge"].as<String>() != challenge ||
-        !claim["resetCounter"].is<uint32_t>() || claim["resetCounter"].as<uint32_t>() != prior.resetCounter ||
-        !claim["ownershipEpoch"].is<uint32_t>() || !claim["expiresAt"].is<uint64_t>() ||
-        !copyValue(claim["ownerUid"], candidate.ownerUid, sizeof(candidate.ownerUid)) ||
-        !copyValue(claim["claimId"], candidate.claimId, sizeof(candidate.claimId)) ||
-        !validId(candidate.claimId, sizeof(candidate.claimId) - 1) ||
-        !pairingCrypto::decode(claim["pairingKey"] | "", sizeof(pairingKey), pairingKey) ||
-        !pairingCrypto::decode(claim["lanKey"] | "", sizeof(candidate.lanKey), candidate.lanKey))
-    {
-        status("error", "invalid_claim");
-        return;
+        if (!pairingCrypto::decrypt(s_bootstrap, incoming["sealed"], 780, claim) ||
+            claim["deviceId"] != s_deviceId || claim["challenge"].as<String>() != challenge ||
+            !claim["resetCounter"].is<uint32_t>() || claim["resetCounter"].as<uint32_t>() != prior.resetCounter ||
+            !claim["ownershipEpoch"].is<uint32_t>() || !claim["expiresAt"].is<uint64_t>() ||
+            !copyValue(claim["ownerUid"], candidate.ownerUid, sizeof(candidate.ownerUid)) ||
+            !copyValue(claim["claimId"], candidate.claimId, sizeof(candidate.claimId)) ||
+            !validId(candidate.claimId, sizeof(candidate.claimId) - 1) ||
+            !pairingCrypto::decode(claim["pairingKey"] | "", sizeof(pairingKey), pairingKey) ||
+            !pairingCrypto::decode(claim["lanKey"] | "", sizeof(candidate.lanKey), candidate.lanKey))
+            return status("error", "invalid_claim");
+        until = claim["expiresAt"].as<uint64_t>();
+        const uint64_t now = epochMs();
+        candidate.resetCounter = prior.resetCounter;
+        candidate.ownershipEpoch = claim["ownershipEpoch"].as<uint32_t>();
+        if (!candidate.ownershipEpoch || !until || (now && until <= now) ||
+            (prior.ownershipEpoch && (candidate.ownershipEpoch != prior.ownershipEpoch ||
+              strcmp(candidate.ownerUid, prior.ownerUid) != 0 ||
+              !pairingCrypto::verify(prior.lanKey, "recovery", pairingCrypto::sign(candidate.lanKey, "recovery").c_str()))) ||
+            strcmp(prior.claimId, candidate.claimId) == 0)
+            return status("error", "invalid_claim");
     }
-    const uint64_t until = claim["expiresAt"].as<uint64_t>();
-    const uint64_t now = epochMs();
-    candidate.resetCounter = prior.resetCounter;
-    candidate.ownershipEpoch = claim["ownershipEpoch"].as<uint32_t>();
-    if (!candidate.ownershipEpoch || !until || (now && until <= now) ||
-        (prior.ownershipEpoch && (candidate.ownershipEpoch != prior.ownershipEpoch ||
-          strcmp(candidate.ownerUid, prior.ownerUid) != 0 ||
-          !pairingCrypto::verify(prior.lanKey, "recovery", pairingCrypto::sign(candidate.lanKey, "recovery").c_str()))) ||
-        strcmp(prior.claimId, candidate.claimId) == 0)
+    if (!pairingCrypto::decrypt(pairingKey, incoming["wifi"], 640, wifi) ||
+        ((recover || changeAdmin || verify) && (wifi["challenge"].as<String>() != challenge ||
+          strcmp(wifi["action"] | "", action) != 0 || !wifi["ownershipEpoch"].is<uint32_t>() ||
+          wifi["ownershipEpoch"].as<uint32_t>() != prior.ownershipEpoch)))
+        return status("error", "invalid_claim");
+    if (!checkAccess(wifi["adminPassword"] | "")) return status("error", "admin_password");
+
+    if (verify)
     {
-        status("error", "invalid_claim");
-        return;
-    }
-    if (!pairingCrypto::decrypt(pairingKey, incoming["wifi"], 640, wifi))
-    {
-        status("error", "invalid_wifi");
-        return;
-    }
-    const String supplied = wifi["adminPassword"] | "";
-    if (supplied.length() > doctorPasswordMax || !auth_check_password(supplied))
-    {
-        status("error", "admin_password");
-        return;
-    }
-    }
-    const auto wifiChoice = pairingWifiChoice(wifi.as<JsonObjectConst>(), prior.ownershipEpoch && prior.ssid[0]);
-    if (wifiChoice == PairingWifiChoice::Invalid || wifiChoice == PairingWifiChoice::NoSavedNetwork)
-    {
-        status("error", wifiChoice == PairingWifiChoice::Invalid ? "invalid_wifi" : "saved_wifi_unavailable");
-        return;
-    }
-    const bool useSavedWifi = wifiChoice == PairingWifiChoice::SavedNetwork;
-    if (useSavedWifi)
-    {
-        memcpy(candidate.ssid, prior.ssid, sizeof(candidate.ssid));
-        memcpy(candidate.password, prior.password, sizeof(candidate.password));
-    }
-    else if (!copyValue(wifi["ssid"], candidate.ssid, sizeof(candidate.ssid)) ||
-        !copyValue(wifi["password"], candidate.password, sizeof(candidate.password), true) ||
-        (candidate.password[0] && strlen(candidate.password) < 8))
-    {
-        status("error", "invalid_wifi");
-        return;
-    }
-    bool accepted = false;
-    {
-        Lock lock;
-        if (s_challenge == challenge && s_state == JoinState::Idle && pairingWindowOpen() && !s_resetRequested)
         {
-            s_candidate = candidate;
-            s_state = JoinState::Joining;
-            s_recoveringWifi = recover;
-            s_expiresAt = recover ? 0 : claim["expiresAt"].as<uint64_t>();
-            s_connectStarted = millis();
-            accepted = true;
+            Lock lock;
+            if (challenge != s_challenge || !pairingWindowOpen() || s_resetRequested) return;
         }
+        s_session.challenge = challenge;
+        s_session.verifiedAt = millis();
+        s_session.identity = candidate;
+        s_session.expiresAt = until;
+        memcpy(s_session.key, pairingKey, sizeof(pairingKey));
+        s_windowStart = millis() | windowMarker;
+        ledSetPairingStatus(PairingLedStatus::Verified);
+        return replyState("verified");
     }
-    if (!accepted) return;
-    status("joining");
-    if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) esp_wifi_scan_stop();
-    WiFi.scanDelete();
-    if (!useSavedWifi || WiFi.status() != WL_CONNECTED || WiFi.SSID() != prior.ssid) connect(candidate);
+    if (changeAdmin)
+    {
+        const String replacement = wifi["newAdminPassword"] | "";
+        if (replacement.length() < 8 || replacement.length() > doctorPasswordMax)
+            return status("error", "admin_new_password");
+        if (!auth_store_password(replacement)) return status("error", "storage");
+        auth_reset_session_and_lockout();
+        refreshChallenge();
+        return status("paired");
+    }
+    beginJoin(wifi, prior, candidate, challenge, until);
 }
 
-void failClaim(const char *reason)
+bool failClaim(const char *reason)
 {
     Credentials prior;
     {
         Lock lock;
+        // A completion already in flight may have committed on the server.
+        if (s_state == JoinState::Completing || s_state == JoinState::Idle) return false;
         if (s_storageReady) s_storage.remove("pending");
         prior = s_current;
         s_candidate = Credentials{};
         s_state = JoinState::Idle;
         s_recoveringWifi = false;
     }
-    status("error", reason);
+    if (reason)
+    {
+        if (s_restoringClaim && !prior.ownershipEpoch && !pairingWindowOpen()) openWindow();
+        if (s_session.active()) s_session.error = reason;
+        replyState("error", reason);
+        ledSetPairingStatus(PairingLedStatus::Retry);
+    }
+    s_restoringClaim = false;
     connect(prior);
+    return true;
 }
 
 int post(const String &url, const String &payload, String &reply, const String &bearer = "")
@@ -754,8 +1004,9 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
     const auto nonce = value["nonce"] | "";
     uint8_t nonceBytes[16];
     const bool revealWifi = value["wifiAccess"].is<JsonObjectConst>();
-    const char *purpose = revealWifi ? "lan-wifi-v1\n" : "lan-v1\n";
-    if (!owner.ownershipEpoch || s_resetRequested || !value["ownershipEpoch"].is<uint32_t>() ||
+    const bool pairing = value["pairingAccess"].is<JsonObjectConst>();
+    const char *purpose = pairing ? "lan-pairing-v1\n" : revealWifi ? "lan-wifi-v1\n" : "lan-v1\n";
+    if ((pairing && revealWifi) || !owner.ownershipEpoch || s_resetRequested || !value["ownershipEpoch"].is<uint32_t>() ||
         value["ownershipEpoch"].as<uint32_t>() != owner.ownershipEpoch ||
         (strlen(nonce) != 24 && strlen(nonce) != 32) ||
         !pairingCrypto::decode(nonce, strlen(nonce) / 2, nonceBytes) ||
@@ -772,6 +1023,44 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
     auto status = packet["status"].to<JsonObject>();
     writeTelemetryJson(status, snapshot, telemetryUptimeMs());
     status["savedWifiSsid"] = owner.ssid;
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        status["wifiSsid"] = WiFi.SSID();
+        status["wifiRssi"] = WiFi.RSSI();
+    }
+    WindowRequest requested = WindowRequest::None;
+    String challenge;
+    if (pairing)
+    {
+        JsonDocument command;
+        if (!pairingCrypto::decrypt(owner.lanKey, value["pairingAccess"], 640, command) ||
+            command["nonce"].as<String>() != nonce ||
+            (command["action"] != "start_pairing" && command["action"] != "stop_pairing") ||
+            !checkAccess(command["adminPassword"] | ""))
+            return sendOwnedStatus(request, 403, origin);
+        requested = command["action"] == "start_pairing" ? WindowRequest::Open : WindowRequest::Close;
+        challenge = command["challenge"].as<String>();
+    }
+    {
+        Lock lock;
+        const uint32_t now = millis();
+        const bool expired = !s_lanChallenge.length() || now - s_lanChallengeIssued >= 120000;
+        if (pairing)
+        {
+            if (expired || s_lanChallenge != challenge || s_resetRequested ||
+                owner.ownershipEpoch != s_current.ownershipEpoch || owner.resetCounter != s_current.resetCounter ||
+                s_state != JoinState::Idle || s_lanWindow != WindowRequest::None)
+                return sendOwnedStatus(request, 409, origin);
+            s_lanWindow = requested;
+        }
+        if (expired || pairing)
+        {
+            s_lanChallenge = newChallenge();
+            s_lanChallengeIssued = now;
+        }
+        status["pairingChallenge"] = s_lanChallenge;
+        status["pairingMode"] = pairing ? requested == WindowRequest::Open : pairingWindowOpen();
+    }
     if (revealWifi)
     {
         // Credential reads require local physical access and the device admin password.
@@ -779,7 +1068,7 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
         static std::atomic<uint32_t> lastWifiRead {0};
         const uint32_t now = millis();
         uint32_t previous = lastWifiRead.load();
-        if (!pairingWindowOpen() || !owner.ssid[0] ||
+        if (!pairingWindowOpen() || !s_physicalWindow || !owner.ssid[0] ||
             (previous && now - previous < 3000) || !lastWifiRead.compare_exchange_strong(previous, now))
         {
             sendOwnedStatus(request, 403, origin);
@@ -794,7 +1083,7 @@ void ownedStatus(AsyncWebServerRequest *request, JsonVariant &value)
             return;
         }
         const String supplied = authorization["adminPassword"] | "";
-        if (!supplied.length() || supplied.length() > doctorPasswordMax || !auth_check_password(supplied))
+        if (!checkAccess(supplied))
         {
             sendOwnedStatus(request, 403, origin);
             return;
@@ -870,6 +1159,12 @@ void pairingInit(AsyncWebServer &server)
         return;
     }
     load("owner", s_current);
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+        const auto reason = info.wifi_sta_disconnected.reason;
+        if (reason != WIFI_REASON_ASSOC_LEAVE) s_disconnectReason = reason;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    if (s_current.ownershipEpoch)
+        strlcpy(currentConfig.wifi_ssid, s_current.ssid, sizeof(currentConfig.wifi_ssid));
     if (!s_current.ownershipEpoch) s_cloudError = "Pair this board in the HyGrow app to start uploading.";
     if (!auth_is_configured()) auth_set_password(resetAdminPassword);
     char name[15];
@@ -878,6 +1173,7 @@ void pairingInit(AsyncWebServer &server)
     if (load("pending", s_candidate) && s_candidate.resetCounter == s_current.resetCounter &&
         strcmp(s_candidate.claimId, s_current.claimId) != 0 && s_candidate.claimId[0])
     {
+        s_restoringClaim = true;
         s_state = JoinState::Joining;
         s_connectStarted = millis();
         connect(s_candidate);
@@ -902,7 +1198,7 @@ void pairingInit(AsyncWebServer &server)
     });
     auto *handler = new AsyncCallbackJsonWebHandler(statusPath, ownedStatus);
     handler->setMethod(HTTP_POST);
-    handler->setMaxContentLength(512);
+    handler->setMaxContentLength(1536);
     server.addHandler(handler);
 }
 
@@ -919,9 +1215,9 @@ bool pairingWindowOpen()
     return windowOpen(millis(), started);
 }
 
-void pairingRequestToggleWindow()
+void pairingRequestWindow(bool open)
 {
-    s_toggleRequested = true;
+    s_buttonWindow = open ? WindowRequest::Open : WindowRequest::Close;
 }
 
 void pairingRequestReset()
@@ -1002,20 +1298,43 @@ void pairingNetworkLoop()
         s_mdnsAddress = ip;
     }
 
+    const auto result = s_claimResult.exchange(ClaimResult::None);
+    if (result == ClaimResult::Paired) { s_restoringClaim = false; finishPairing(); return; }
+    if (result == ClaimResult::Rejected) { failClaim("invalid_claim"); return; }
+
     const auto started = s_windowStart.load();
     if (started && !windowOpen(now, started)) closeWindow();
+    if (s_session.active())
+    {
+        bool stale;
+        {
+            Lock lock;
+            stale = s_session.challenge != s_challenge;
+        }
+        if (stale) clearSession();
+    }
 
     if (online)
     {
+        if (s_autoWindow && !s_session.active() && job == JoinState::Idle) closeWindow();
         s_openedRecovery = false;
         s_lostAt = 0;
     }
-    if (s_toggleRequested.exchange(false))
+    const auto button = s_buttonWindow.exchange(WindowRequest::None);
+    const auto lan = s_lanWindow.exchange(WindowRequest::None);
+    const auto request = button == WindowRequest::None ? lan : button;
+    if (request != WindowRequest::None)
     {
+        s_autoWindow = false;
         // A manual choice takes priority over automatic recovery for this outage.
         if (!online && owner.ownershipEpoch) s_openedRecovery = true;
-        if (pairingWindowOpen()) closeWindow();
-        else openWindow(job);
+        if (request == WindowRequest::Close)
+        {
+            if (job != JoinState::Idle) failClaim(nullptr);
+            closeWindow();
+            return;
+        }
+        if (job == JoinState::Idle) openWindow(button != WindowRequest::None);
     }
     else if (!online && owner.ownershipEpoch && job == JoinState::Idle)
     {
@@ -1024,6 +1343,7 @@ void pairingNetworkLoop()
         if (!s_openedRecovery && now - s_lostAt >= 15000)
         {
             s_openedRecovery = true;
+            s_autoWindow = true;
             openWindow();
         }
     }
@@ -1032,6 +1352,7 @@ void pairingNetworkLoop()
         const bool open = pairingWindowOpen();
         const bool connected = s_pairingConnection >= 0;
         if (!open && s_advertisingNow) { s_advertising->stop(); s_advertisingNow = false; }
+        if (!open && connected && now - s_closedAt >= 4000) disconnectPairingClient();
         if (connected) s_advertisingNow = false;
         if (open && !connected && !s_advertisingNow && job == JoinState::Idle)
         {
@@ -1041,19 +1362,24 @@ void pairingNetworkLoop()
         if (open && job == JoinState::Idle) updateWifiScan(now);
     }
 
-    if (job == JoinState::Idle)
+    String frame;
     {
-        String frame;
-        {
-            Lock lock;
-            frame = s_frame;
-            s_frame = "";
-        }
-        if (frame.length() && pairingWindowOpen()) processFrame(frame);
+        Lock lock;
+        frame = std::move(s_frame);
+        s_frame = "";
     }
-    else if (job == JoinState::Joining)
+    if (frame.length() && pairingWindowOpen())
     {
-        if (online && WiFi.SSID() == candidate.ssid)
+        processFrame(frame);
+        // stop and join change the job. Re-read the new state next loop.
+        Lock lock;
+        if (s_state != job) return;
+    }
+    if (job == JoinState::Joining)
+    {
+        // Allow the disconnect event to clear a previous connection with
+        // the same SSID before accepting the new password as successful.
+        if (online && ip && now - s_connectStarted >= 500 && WiFi.SSID() == candidate.ssid)
         {
             bool saved;
             const bool recoveringWifi = s_recoveringWifi;
@@ -1065,6 +1391,7 @@ void pairingNetworkLoop()
                     if (recoveringWifi)
                     {
                         s_current = s_candidate;
+                        strlcpy(currentConfig.wifi_ssid, s_current.ssid, sizeof(currentConfig.wifi_ssid));
                         s_candidate = Credentials{};
                         s_state = JoinState::Idle;
                         s_recoveringWifi = false;
@@ -1072,25 +1399,32 @@ void pairingNetworkLoop()
                     else
                     {
                         s_state = JoinState::Pending;
+                        s_pendingSince = now;
                         s_retryAt = now;
                     }
                 }
             }
             if (!saved) failClaim("storage");
-            else if (recoveringWifi)
-            {
-                refreshChallenge();
-                status("paired");
-            }
+            else if (recoveringWifi) finishPairing();
         }
-        else if (now - s_connectStarted >= joinTimeoutMs) failClaim("wifi_connection");
+        else if (now - s_connectStarted >= 6000)
+        {
+            const auto reason = s_disconnectReason.load();
+            const bool denied = reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                                reason == WIFI_REASON_HANDSHAKE_TIMEOUT;
+            if (denied && !online) failClaim("wifi_auth");
+            else if (now - s_connectStarted >= joinTimeoutMs)
+                failClaim(reason == WIFI_REASON_NO_AP_FOUND ? "wifi_not_found" : "wifi_connection");
+        }
     }
     else if (job == JoinState::Pending)
     {
         const uint64_t wall = epochMs();
-        if (now - s_connectStarted >= claimTimeoutMs || (wall && s_expiresAt && wall > s_expiresAt + claimTimeoutMs))
+        if (wall && s_expiresAt && wall > s_expiresAt)
             failClaim("claim_expired");
-        else if (wall && static_cast<int32_t>(now - s_retryAt) >= 0)
+        else if (now - s_pendingSince >= (s_session.active() ? 35000U : claimTimeoutMs))
+            failClaim(online ? "cloud_unavailable" : "wifi_connection");
+        else if (online && wall && static_cast<int32_t>(now - s_retryAt) >= 0)
             requestCloudWork();
     }
 }
@@ -1184,19 +1518,15 @@ void pairingCloudWork()
             s_state = JoinState::Idle;
             s_storage.remove("pending");
             strlcpy(currentConfig.wifi_ssid, completed.ssid, sizeof(currentConfig.wifi_ssid));
-            s_windowStart = 0;
+            s_claimResult = ClaimResult::Paired;
             s_cloudError = "Waiting for a successful cloud upload.";
         }
         else
         {
             s_retryAt = millis() + claimRetryMs;
             s_state = JoinState::Pending;
+            if (rejected) s_claimResult = ClaimResult::Rejected;
         }
     }
-    if (saved)
-    {
-        status("paired");
-        webLog(0, LOG_INFO, "Bluetooth setup completed.");
-    }
-    else if (rejected) failClaim("invalid_claim");
+    if (saved) webLog(0, LOG_INFO, "Bluetooth setup completed.");
 }

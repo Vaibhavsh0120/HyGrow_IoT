@@ -1,6 +1,6 @@
 # HyGrow app integration: local discovery and sensor status
 
-Firmware: **3.2.16**, telemetry schema: **1**, discovery protocol: **1**.
+Firmware: **3.2.17**, telemetry schema: **1**, discovery protocol: **1**.
 
 [IoT overview](../README.md) · [Board setup](BOARD_SETUP.md) · [Cloud telemetry](#paired-cloud-telemetry)
 
@@ -70,7 +70,7 @@ and source port, through the same network interface:
   "requestId": "scan_7fd94",
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
-  "firmwareVersion": "3.2.16",
+  "firmwareVersion": "3.2.17",
   "ip": "192.168.0.42",
   "port": 80,
   "statusPath": "/status",
@@ -111,7 +111,7 @@ Example values below are illustrative, not measurements from a physical board:
   "deviceId": "esp32-aabbccddeeff",
   "hardwareId": "esp32-aabbccddeeff",
   "bootId": "c9573122a7152930",
-  "firmwareVersion": "3.2.16",
+  "firmwareVersion": "3.2.17",
   "sampleSequence": 42,
   "sampledUptimeMs": 84000,
   "sampleAgeMs": 350,
@@ -270,6 +270,48 @@ Firmware 3.2.14 adds the saved SSID to the encrypted paired response. HyGrow
 can request a password reveal on the same network after opening the physical
 setup window and verifying the device access password. Normal telemetry and
 Web Doctor configuration never include the saved password.
+
+### Bluetooth setup and Wi-Fi changes in 3.2.17
+
+The identity characteristic adds `bleSession: 1`. The previous single-write
+configuration flow remains available. The old unauthenticated networks
+characteristic returns an empty list. Use the write and reply characteristics
+for verified setup. The app writes one newline-terminated JSON request in
+chunks, then polls the reply characteristic. Each read snapshots a complete
+encrypted response across ATT fragments. Legacy notifications may contain
+only a prefix.
+
+1. Send `action: "verify"` with an encrypted `wifi` object containing
+   `action: "verify"`, the connection's `challenge`, the advertised
+   `ownershipEpoch` and `adminPassword`. Existing owners use the Direct key.
+   For a new claim include the backend's `sealed` object and use its pairing
+   key. Verification returns an encrypted `verified` response with sequence 0.
+2. Send `action: "session"` with `wifi` encrypted under the same key.
+   Include the same challenge, increasing integer `seq` and `command`.
+   The reply is an authenticated envelope with challenge, sequence and state.
+   Check the challenge and sequence before using it. Disconnect invalidates
+   the session. Authenticated requests refresh the 5-minute idle window.
+3. Run `rescan`, then poll `networks` until `scanning` is false or absent.
+   Follow the `next` offset until null. Pages carry `ssid`, `rssi` in dBm
+   and `secure`. The snapshot spans multiple 512-byte GATT values.
+4. Use `join` with `ssid` and `password`, or only `useSavedWifi: true`.
+   Poll `status` for `joining`, `pending` (claim confirmation), `error` with a
+   retry code or `paired`. The last authenticated result remains readable
+   for up to 4 seconds after pairing closes. A failed join preserves the
+   owner, previous Wi-Fi and verified session. `identify` flashes the board.
+   `stop` ends setup, except while a cloud ownership commit is in flight.
+5. Status reports sample age in milliseconds as `age` and array `v` in this
+   order — air °C, humidity %, water °C, TDS ppm, lux, pH, water level %,
+   VPD kPa. Unavailable values are null. Use these as setup previews.
+   Regular sample storage and upload continue through the telemetry pipeline.
+
+Encrypted Direct status adds `pairingMode`, `pairingChallenge`, `wifiSsid`
+and `wifiRssi`. For an explicit LAN change use proof purpose
+`lan-pairing-v1` with the usual device ID, epoch and nonce. Include
+`pairingAccess` encrypted under the Direct key with that nonce,
+`adminPassword`, `challenge` from Direct status and action `start_pairing`
+or `stop_pairing`. The challenge rotates after acceptance and expires in
+2 minutes. A LAN-opened window never enables saved Wi-Fi password reveal.
 
 ## 5. Firmware efficiency changes and validation
 

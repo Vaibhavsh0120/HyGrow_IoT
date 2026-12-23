@@ -93,13 +93,23 @@ Follow these steps for an enrolled board. Wire the probes using the [default GPI
    ```
 
 5. In HyGrow, sign in and open **Settings → Manage devices → Add device** in the mobile app or a browser with Bluetooth support.
-   Select the board and look for it to blink. Choose a 2.4 GHz Wi-Fi network,
-   then enter the Wi-Fi and device access passwords. Fresh and ownership-reset
-   boards wait for these details over Bluetooth. First setup
-   requires internet to confirm the owner and issue the board's access token.
+   A blinking green light means the board is ready. If needed, hold BOOT until
+   the light turns steady blue at 3 seconds, then release it. Verify the device
+   access password. Choose a 2.4 GHz network from the board's scan and enter
+   that network's password. On firmware 3.2.17, Bluetooth stays available
+   while the board tries Wi-Fi. After a failed attempt you can refresh the
+   list, correct the password or try another network. First setup needs
+   internet on the phone to request ownership and on the board to confirm it.
    [Android and iOS releases](https://github.com/Keys-3/HyGrow_Software/releases/latest)
 6. From a browser on the joined network, open `http://HyGrow-XXXX.local/` or
    the address printed on the serial console.
+
+**Moving an existing board** preserves its pairing, data and calibration.
+Use the existing board in **Manage devices**. A board that loses its saved
+network opens Bluetooth recovery after 15 seconds. If it still has Wi-Fi,
+you can start pairing from the app over Direct. An authorized phone with
+the saved Direct key can change networks without internet. See the
+[light signals and recovery steps](WEB_DOCTOR.md#recovery-and-troubleshooting).
 
 PlatformIO bundles the matching Web Doctor into every firmware build. For a
 routine upgrade, run the firmware upload command in step 4. This preserves

@@ -97,7 +97,7 @@ void bootButtonTaskWrapper(void *)
 {
     pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
     bool pressed = false;
-    bool resetArmed = false;
+    bool openOnRelease = false;
     unsigned long pressStart = 0;
     unsigned long releaseStart = 0;
     for (;;)
@@ -110,11 +110,8 @@ void bootButtonTaskWrapper(void *)
             {
                 pressed = true;
                 pressStart = now;
-            }
-            if (!resetArmed && now - pressStart >= BOOT_HOLD_OWNER_RESET_MS)
-            {
-                resetArmed = true;
-                ledBlink(255, 0, 0, 3);
+                // Automatic recovery may open the window while BOOT is down.
+                openOnRelease = !pairingWindowOpen();
             }
         }
         else if (pressed)
@@ -122,12 +119,17 @@ void bootButtonTaskWrapper(void *)
             if (!releaseStart) releaseStart = now;
             if (now - releaseStart >= 100)
             {
-                if (resetArmed || releaseStart - pressStart >= BOOT_HOLD_OWNER_RESET_MS) pairingRequestReset();
-                else if (releaseStart - pressStart >= BOOT_HOLD_PAIR_MS) pairingRequestToggleWindow();
-                pressed = resetArmed = false;
+                if (releaseStart - pressStart >= BOOT_HOLD_OWNER_RESET_MS) pairingRequestReset();
+                else if (releaseStart - pressStart >= BOOT_HOLD_PAIR_MS) pairingRequestWindow(openOnRelease);
+                pressed = false;
             }
         }
-        ledUpdatePairing(pairingWindowOpen(), now);
+        const auto held = (releaseStart ? releaseStart : now) - pressStart;
+        const auto hold = !pressed ? BootHold::None :
+            held >= BOOT_HOLD_OWNER_RESET_MS ? BootHold::Reset :
+            held >= 15000 ? BootHold::Warning :
+            held >= BOOT_HOLD_PAIR_MS ? BootHold::Release : BootHold::Holding;
+        ledUpdatePairing(pairingWindowOpen(), now, hold);
         vTaskDelay(pdMS_TO_TICKS(BOOT_POLL_MS));
     }
 }
@@ -274,7 +276,7 @@ void setup()
     xTaskCreatePinnedToCore(
         networkTaskWrapper,
         "NetworkTask",
-        10240,
+        14336, // BLE session validation and nested ArduinoJson/AES operations
         NULL,
         1,
         &NetworkTaskHandle,

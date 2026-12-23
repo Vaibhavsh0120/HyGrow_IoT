@@ -7,8 +7,10 @@ void ledSetSolid(uint8_t r, uint8_t g, uint8_t b);
 // succeeded. BOOT and pairing signals can temporarily override it.
 void ledStatusOff();
 void ledCycleErrors(const bool sensorErrors[], const bool sensorEnabled[]);
-// Refresh the green pairing blink from the BOOT task without delaying it.
-void ledUpdatePairing(bool open, uint32_t now);
+enum class PairingLedStatus : uint8_t { Ready, Verified, Joining, Retry, Paired };
+enum class BootHold : uint8_t { None, Holding, Release, Warning, Reset };
+void ledSetPairingStatus(PairingLedStatus status);
+void ledUpdatePairing(bool open, uint32_t now, BootHold hold = BootHold::None);
 
 enum class FirmwareLedStatus : uint8_t { Idle, Downloading, Verifying, Starting, Succeeded, Failed };
 
@@ -34,8 +36,5 @@ void ledMultiSensorFailure();
 void ledFilesystemHaltSolid();
 
 // Blocking blink of `times` on/off cycles at the given color, `onMs`/`offMs`
-// each. Used for BOOT-button hold feedback (auth reset / factory reset),
-// where the whole board is otherwise idle waiting for the button release —
-// blocking here is acceptable because nothing else needs the CPU at that
-// moment. Resumes the current status indicator when done.
+// each. Used for the short identify signal. Resumes normal status when done.
 void ledBlink(uint8_t r, uint8_t g, uint8_t b, uint8_t times, uint16_t onMs = 150, uint16_t offMs = 150);

@@ -10,7 +10,7 @@ void pairingInit(AsyncWebServer &server);
 void pairingNetworkLoop();
 void pairingCloudWork();
 bool pairingWindowOpen();
-void pairingRequestToggleWindow();
+void pairingRequestWindow(bool open);
 void pairingRequestReset();
 bool pairingClearOwnership();
 const char *pairingCloudLastError();
